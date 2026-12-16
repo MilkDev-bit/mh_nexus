@@ -26,6 +26,21 @@ de Railway anteriores a oct-2025, donde la red privada es solo IPv6.
 > `railway config migrate --apply` → `railway config migrate cutover` → borra los `railway.toml`.
 > No se escribió `.railway/railway.ts` a mano porque no se pudo validar sin la CLI y la cuenta.
 
+## 0. La forma más simple: Root Directory vacío en los tres servicios
+
+Los tres servicios de este repositorio se construyen desde la **raíz** (Root Directory vacío) y solo
+cambia una variable por servicio (Settings → Variables), probado con Docker el 16-dic-2026:
+
+| Servicio | Root Directory | `RAILWAY_DOCKERFILE_PATH` |
+|---|---|---|
+| identity-api | vacío | `services/identity-api/Dockerfile` |
+| web | vacío | `Dockerfile.web` |
+| rag-worker | vacío | `Dockerfile.rag-worker` |
+
+Después de cambiar ajustes, pulsa **Deploy** en el aviso de cambios pendientes (reintentar un
+despliegue viejo reutiliza la configuración vieja). El registro debe decir que usa el Dockerfile, no
+Railpack. Las secciones 2 a 4 describen la alternativa con Root Directory por carpeta.
+
 ## 1. Base de datos y roles
 
 1. Agrega PostgreSQL **con pgvector**: en «New → Template» busca *pgvector* (por ejemplo la plantilla

@@ -1,6 +1,6 @@
-# Contexto de la imagen de identity-api: solo código Rust y migraciones.
+# Contexto común (raíz del repositorio) para las tres imágenes de Railway.
+# Cada Dockerfile copia solo lo suyo.
 target
-frontend
 .git
 .github
 **/node_modules
@@ -9,3 +9,12 @@ frontend
 .env.*
 !.env.example
 docs
+frontend/dist
+frontend/test-results
+frontend/playwright-report
+frontend/evidencia
+frontend/e2e/.seed.json
+frontend/tsconfig.tsbuildinfo
+**/__pycache__
+**/.pytest_cache
+workers/rag/tests
