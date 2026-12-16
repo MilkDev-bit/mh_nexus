@@ -1,8 +1,11 @@
-# Servicio público "web". Variables: API_INTERNAL_URL (por defecto
-# http://identity-api.railway.internal:8080). Root directory: frontend/
+# Servicio público "web". Root Directory VACÍO (raíz del repositorio).
+# Config file path: /frontend/railway.toml (opcional; también basta la variable
+# RAILWAY_DOCKERFILE_PATH=Dockerfile.web). Variable opcional API_INTERNAL_URL
+# (por defecto http://identity-api.railway.internal:8080).
 [build]
 builder = "DOCKERFILE"
-dockerfilePath = "Dockerfile"
+dockerfilePath = "Dockerfile.web"
+watchPatterns = ["frontend/**", "Dockerfile.web"]
 
 [deploy]
 healthcheckPath = "/"

@@ -1,12 +1,14 @@
-# Servicio rag-worker. En Railway: Root Directory = /workers/rag y
-# Config file path = /workers/rag/railway.toml. Variables:
+# Servicio rag-worker. Root Directory VACÍO (raíz del repositorio).
+# Config file path: /workers/rag/railway.toml (opcional; también basta la variable
+# RAILWAY_DOCKERFILE_PATH=Dockerfile.rag-worker). Variables:
 #   WORKER_DATABASE_URL  rol mh_worker (miembro de mh_worker_rw), NO el de Postgres
-#   REDIS_BROKER_URL     usuario `worker` del Redis broker
+#   REDIS_BROKER_URL     Redis broker (usuario `worker` si configuraste ACL)
 #   MH_ENV               mismo valor que identity-api (prod)
 #   VOYAGE_API_KEY       opcional; sin ella los embeddings son simulados
 [build]
 builder = "DOCKERFILE"
-dockerfilePath = "Dockerfile"
+dockerfilePath = "Dockerfile.rag-worker"
+watchPatterns = ["workers/rag/**", "Dockerfile.rag-worker"]
 
 [deploy]
 restartPolicyType = "ON_FAILURE"
