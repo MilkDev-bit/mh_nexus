@@ -1,0 +1,14 @@
+# Servicio público en Railway. Variables requeridas (Railway → Variables):
+#   DATABASE_URL            rol de app (miembro de mh_app_rw), NO el de Postgres
+#   MIGRATION_DATABASE_URL  rol administrativo, solo para preDeployCommand
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "services/identity-api/Dockerfile"
+watchPatterns = ["services/identity-api/**", "crates/**", "migrations/**", "Cargo.lock"]
+
+[deploy]
+preDeployCommand = ["identity-api migrate"]
+healthcheckPath = "/readyz"
+healthcheckTimeout = 30
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5

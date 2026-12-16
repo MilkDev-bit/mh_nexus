@@ -1,0 +1,56 @@
+[workspace]
+resolver = "2"
+members = ["crates/mh-core", "crates/mh-db", "crates/mh-sales", "crates/mh-connectors", "crates/mh-invoicing", "crates/mh-auth", "services/identity-api"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+mh-core = { path = "crates/mh-core" }
+mh-db = { path = "crates/mh-db" }
+mh-sales = { path = "crates/mh-sales" }
+mh-connectors = { path = "crates/mh-connectors" }
+mh-invoicing = { path = "crates/mh-invoicing" }
+mh-auth = { path = "crates/mh-auth" }
+anyhow = "1"
+thiserror = "2"
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "macros", "migrate", "uuid", "chrono", "rust_decimal"] }
+rust_decimal = { version = "1", features = ["serde-with-str"] }
+rust_decimal_macros = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["serde", "v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+sha2 = "0.10"
+hex = "0.4"
+aes-gcm = "0.10"
+hmac = "0.12"
+base64 = "0.22"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+float_arithmetic = "deny"
+unwrap_used = "warn"
+
+# Argon2 en modo debug tarda segundos por hash: se optimiza también en dev
+# para que pruebas y desarrollo local midan lo mismo que producción.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

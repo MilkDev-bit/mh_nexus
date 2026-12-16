@@ -1,0 +1,33 @@
+[package]
+name = "mh-connectors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+mh-core.workspace = true
+mh-db.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+sha2.workspace = true
+hex.workspace = true
+aes-gcm.workspace = true
+hmac.workspace = true
+base64.workspace = true
+
+[dev-dependencies]
+mh-db = { workspace = true, features = ["test-harness"] }
+tokio.workspace = true
+anyhow.workspace = true
+rust_decimal_macros.workspace = true
+mh-sales.workspace = true
+
+[lints]
+workspace = true

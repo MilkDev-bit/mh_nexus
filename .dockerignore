@@ -1,0 +1,11 @@
+# Contexto de la imagen de identity-api: solo código Rust y migraciones.
+target
+frontend
+.git
+.github
+**/node_modules
+**/*.log
+.env
+.env.*
+!.env.example
+docs

@@ -1,0 +1,55 @@
+# Espejo local de Railway: PostgreSQL 16 con pgvector + identity-api.
+# Uso:
+#   cp .env.example .env   # y cambia las contraseñas
+#   docker compose up -d postgres
+#   docker compose run --rm migrate
+#   docker compose up -d identity-api web
+#   docker compose run --rm migrate identity-api create-admin admin@empresa.mx "Nombre" RFC
+#   → http://127.0.0.1:8081 (SPA + /api por la red interna, como en Railway)
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: mh_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?define POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: mh_nexus
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?define APP_DB_PASSWORD en .env}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mh_admin -d mh_nexus"]
+      interval: 3s
+      retries: 20
+
+  migrate:
+    build: { context: ., dockerfile: services/identity-api/Dockerfile }
+    command: ["identity-api", "migrate"]
+    environment:
+      MIGRATION_DATABASE_URL: postgres://mh_admin:${POSTGRES_PASSWORD}@postgres:5432/mh_nexus
+    depends_on: { postgres: { condition: service_healthy } }
+    profiles: ["tools"]
+
+  identity-api:
+    build: { context: ., dockerfile: services/identity-api/Dockerfile }
+    environment:
+      DATABASE_URL: postgres://mh_app:${APP_DB_PASSWORD}@postgres:5432/mh_nexus
+      PORT: "8080"
+      RUST_LOG: ${RUST_LOG:-info}
+      MH_CONNECTOR_MASTER_KEY: ${MH_CONNECTOR_MASTER_KEY:-}
+      MH_PAC_MODE: ${MH_PAC_MODE:-}
+      MH_AUTH_MASTER_KEY: ${MH_AUTH_MASTER_KEY:-}
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: { postgres: { condition: service_healthy } }
+
+  web:
+    build: { context: ./frontend, dockerfile: Dockerfile }
+    environment:
+      PORT: "8080"
+      API_INTERNAL_URL: http://identity-api:8080
+    ports: ["127.0.0.1:8081:8080"]
+    depends_on: [identity-api]
+
+volumes:
+  pgdata:

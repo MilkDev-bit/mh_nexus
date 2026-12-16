@@ -1,0 +1,9 @@
+# Servicio público "web". Variables: API_INTERNAL_URL (por defecto
+# http://identity-api.railway.internal:8080). Root directory: frontend/
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+healthcheckPath = "/"
+restartPolicyType = "ON_FAILURE"
