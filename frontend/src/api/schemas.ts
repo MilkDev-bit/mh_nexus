@@ -563,3 +563,64 @@ export const CreatedUser = z.object({
   temporary_password: z.string().optional(),
 });
 export type CreatedUser = z.infer<typeof CreatedUser>;
+
+// ---- Documentos y asistente IA ----
+export const DocStatus = z.enum(['pending', 'indexing', 'indexed', 'failed', 'archived']);
+export const DocumentRow = z.object({
+  id: Uuid,
+  title: z.string(),
+  file_name: z.string(),
+  mime: z.string(),
+  size_bytes: z.number().int(),
+  project_id: Uuid.nullable(),
+  project_name: z.string().nullable(),
+  allowed_roles: z.array(Role),
+  status: DocStatus,
+  status_detail: z.string().nullable(),
+  chunk_count: z.number().int(),
+  embedding_model: z.string().nullable(),
+  created_by: Uuid.nullable(),
+  created_at: z.string(),
+  indexed_at: z.string().nullable(),
+  row_version: z.number().int(),
+});
+export type DocumentRow = z.infer<typeof DocumentRow>;
+export const UploadedDocument = DocumentRow.extend({ queued: z.boolean() });
+export const Citation = z.object({
+  label: z.string(),
+  chunk_id: Uuid,
+  document_id: Uuid,
+  title: z.string(),
+  ordinal: z.number().int(),
+  excerpt: z.string(),
+});
+export type Citation = z.infer<typeof Citation>;
+export const AskResponse = z.object({
+  id: Uuid,
+  answer: z.string(),
+  citations: z.array(Citation),
+  no_information: z.boolean(),
+  provider: z.string(),
+  model: z.string().nullable(),
+  simulation: z.object({ answer: z.boolean(), embeddings: z.boolean() }),
+  from_cache: z.boolean(),
+  flags: z.array(z.string()),
+  retrieved: z.number().int(),
+});
+export type AskResponse = z.infer<typeof AskResponse>;
+export const AssistantStatus = z.object({
+  provider: z.string(),
+  model: z.string().nullable(),
+  embedding_model: z.string(),
+  simulation: z.object({ answer: z.boolean(), embeddings: z.boolean() }),
+  cache: z.boolean(),
+  indexing: z.enum(['celery', 'en_linea', 'sin_worker']),
+});
+export type AssistantStatus = z.infer<typeof AssistantStatus>;
+export const ProjectMember = z.object({
+  user_id: Uuid,
+  display_name: z.string(),
+  email: z.string(),
+  added_at: z.string(),
+});
+export type ProjectMember = z.infer<typeof ProjectMember>;

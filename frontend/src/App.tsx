@@ -20,6 +20,7 @@ const invoicing = () => import('./pages/Invoicing');
 const InvoicesList = lazy(() => invoicing().then((m) => ({ default: m.InvoicesList })));
 const InvoiceDetail = lazy(() => invoicing().then((m) => ({ default: m.InvoiceDetail })));
 const NewInvoicePage = lazy(() => invoicing().then((m) => ({ default: m.NewInvoicePage })));
+const Assistant = lazy(() => import('./pages/Assistant').then((m) => ({ default: m.Assistant })));
 const Collections = lazy(() => import('./pages/Collections').then((m) => ({ default: m.Collections })));
 
 /** Guard: sesión + razón social activa. Sin empresa no hay vistas operativas. */
@@ -62,6 +63,7 @@ export function App() {
           <Route path="/facturas/:id" element={<InvoiceDetail />} />
           <Route path="/ventas/:id/facturar" element={<NewInvoicePage />} />
           <Route path="/cobranza" element={<Collections />} />
+          <Route path="/asistente" element={<Assistant />} />
         </Route>
         <Route path="*" element={<Navigate to="/obras" replace />} />
       </Routes>

@@ -8,9 +8,12 @@ tu cuenta.
 
 | Servicio | Origen | Público | Archivo de configuración |
 |---|---|---|---|
-| `postgres` | Plantilla PostgreSQL de Railway (pgvector cuando llegue RAG) | No | — |
+| `postgres` | Plantilla **con pgvector** (la «PostgreSQL» estándar no la trae) | No | — |
 | `identity-api` | Este repositorio, raíz | No (solo red privada) | `services/identity-api/railway.toml` |
 | `web` | Este repositorio, directorio raíz `frontend/` | Sí (dominio) | `frontend/railway.toml` |
+| `redis-cache` | Plantilla Redis de Railway | No | — |
+| `redis-broker` | Otra plantilla Redis (instancia distinta) | No | — |
+| `rag-worker` | Este repositorio, directorio raíz `workers/rag/` | No | `workers/rag/railway.toml` |
 
 El navegador solo habla con `web` (Caddy): sirve la SPA y reenvía `/api/*` a
 `identity-api.railway.internal:8080` por la red privada. Un solo origen: sin CORS y el token nunca
@@ -25,7 +28,10 @@ de Railway anteriores a oct-2025, donde la red privada es solo IPv6.
 
 ## 1. Base de datos y roles
 
-1. Agrega PostgreSQL al proyecto.
+1. Agrega PostgreSQL **con pgvector**: en «New → Template» busca *pgvector* (por ejemplo la plantilla
+   oficial basada en la imagen `pgvector/pgvector`). La migración `009_rag.sql` se detiene con un
+   mensaje claro si falta la extensión. Si ya creaste la PostgreSQL estándar y está vacía, bórrala y
+   crea la de pgvector; si ya tiene datos, haz un respaldo (`pg_dump`) y restáuralo en la nueva.
 2. Con el usuario administrador de Postgres (Railway → postgres → Data o `psql`), crea el rol de la
    aplicación **antes** de la primera migración:
 
@@ -37,10 +43,23 @@ de Railway anteriores a oct-2025, donde la red privada es solo IPv6.
 
    La contraseña nunca va en el repositorio. `mh_app` no es dueño de las tablas ni puede saltarse RLS.
 
+3. Rol del worker de indexación (otra contraseña):
+
+   ```sql
+   CREATE ROLE mh_worker_rw NOLOGIN NOSUPERUSER NOBYPASSRLS;
+   CREATE ROLE mh_worker LOGIN PASSWORD '<otra contraseña larga>'
+     NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE IN ROLE mh_worker_rw;
+   ```
+
+   `mh_worker` solo puede leer documentos y escribir fragmentos (lo otorga `009_rag.sql`).
+
 ## 2. Servicio `identity-api`
 
-- Config file path: `services/identity-api/railway.toml` (Dockerfile en `services/identity-api/Dockerfile`).
-- Sin dominio público.
+- **Root Directory: vacío** (raíz del repositorio; el Dockerfile necesita `crates/` y `migrations/`).
+- **Config file path: `/services/identity-api/railway.toml`**. Sin esto Railway no lee el archivo,
+  usa Railpack y falla con «No start command detected» (visto el 16-dic-2026).
+- Si aún así usa Railpack: variable `RAILWAY_DOCKERFILE_PATH=services/identity-api/Dockerfile`.
+- Dominio público solo cuando se activen los webhooks de los otros sistemas; el navegador entra por `web`.
 - Variables (todas como **sealed** / secretas):
 
 | Variable | Valor |
@@ -51,19 +70,47 @@ de Railway anteriores a oct-2025, donde la red privada es solo IPv6.
 | `MH_CONNECTOR_MASTER_KEY` | `openssl rand -hex 32` (distinta). Vacía = conectores apagados |
 | `MH_PAC_MODE` | vacío (timbrado apagado) o `simulado` (sin validez fiscal). No hay PAC real todavía |
 | `RUST_LOG` | `info` |
+| `MH_ENV` | `prod` (prefijo de llaves Redis y de la cola) |
+| `REDIS_CACHE_URL` | `${{redis-cache.REDIS_URL}}` (o el usuario `api` si configuras ACL, ver §6) |
+| `REDIS_BROKER_URL` | `${{redis-broker.REDIS_URL}}` (o el usuario `api` con ACL). **Debe ser otra instancia**: si coincide con la caché, la API no arranca |
+| `ANTHROPIC_API_KEY` | opcional. Vacía = asistente simulado (anunciado). Nunca en `web` |
+| `MH_ASSISTANT_MODEL` | opcional, por defecto `claude-opus-5-5` |
+| `VOYAGE_API_KEY` | opcional. Vacía = embeddings simulados. Debe ser la **misma** en `rag-worker` |
 
 `preDeployCommand = identity-api migrate` aplica las migraciones con el rol administrativo antes de
 cada despliegue; si falla, Railway no publica la versión nueva. Healthcheck: `/readyz` (consulta la base).
 
 ## 3. Servicio `web`
 
-- Root directory: `frontend/` (usa `frontend/railway.toml` y `frontend/Dockerfile`).
+- **Root Directory: `/frontend`** (la carpeta, no `frontend/Dockerfile`: con el archivo Railway falla
+  con «railpack.json: not a directory»). Railway detecta `frontend/Dockerfile` solo.
+- **Config file path: `/frontend/railway.toml`**.
 - Genera un dominio público (Settings → Networking).
 - Variable opcional `API_INTERNAL_URL` (por defecto `http://identity-api.railway.internal:8080`;
   cámbiala si nombras distinto el servicio).
 - No definas `VITE_DEV_TOKEN_LOGIN`: el build de producción no trae el acceso por token.
 
-## 4. Primer administrador (una vez por razón social)
+## 4. Redis y worker de indexación
+
+1. Agrega dos Redis (plantilla Redis de Railway) y nómbralos `redis-cache` y `redis-broker`. No les
+   generes dominio público. La red privada de Railway ya va cifrada (WireGuard), por eso la URL es
+   `redis://`; si algún día usas un Redis externo, usa `rediss://` (TLS, soportado).
+2. Servicio `rag-worker` desde este repositorio:
+   - **Root Directory: `/workers/rag`**, **Config file path: `/workers/rag/railway.toml`**.
+   - Variables (secretas):
+
+| Variable | Valor |
+|---|---|
+| `WORKER_DATABASE_URL` | `postgres://mh_worker:<contraseña>@postgres.railway.internal:5432/railway` |
+| `REDIS_BROKER_URL` | `${{redis-broker.REDIS_URL}}` (o el usuario `worker` con ACL) |
+| `MH_ENV` | `prod` (el mismo de `identity-api`) |
+| `VOYAGE_API_KEY` | igual que en `identity-api`, o vacía en ambos |
+
+   El worker no necesita `ANTHROPIC_API_KEY` ni ninguna otra llave del ERP.
+3. Comprueba: sube un `.txt` en `/asistente`; en segundos debe pasar a «Listo». Si queda «Pendiente»,
+   revisa los logs de `rag-worker`.
+
+## 5. Primer administrador (una vez por razón social)
 
 1. Da de alta las razones sociales en `mh.companies` (hoy por SQL con el rol administrativo; la
    pantalla de alta de empresas es un pendiente).
@@ -76,7 +123,25 @@ cada despliegue; si falla, Railway no publica la versión nueva. Healthcheck: `/
    Imprime una contraseña temporal **una sola vez**. Entrégala en persona. Al entrar, la persona la
    cambia y activa su app autenticadora; desde `/usuarios` da de alta al resto.
 
-## 5. Comprobar
+## 6. (Recomendado) ACL de Redis
+
+La plantilla de Railway trae un solo usuario con contraseña. Para que la API solo pueda tocar sus
+prefijos, entra a cada Redis (Railway → servicio → Data / `redis-cli`) y crea usuarios:
+
+```
+# redis-cache
+ACL SETUSER api on >CONTRASEÑA_LARGA ~prod:* resetchannels -@all +get +set +incr +expire +multi +exec +ping +hello
+# redis-broker
+ACL SETUSER api on >OTRA_CONTRASEÑA ~prod.rag_index resetchannels -@all +lpush +ping +hello
+ACL SETUSER worker on >TERCERA_CONTRASEÑA ~* &* +@all -@dangerous
+```
+
+Luego usa `redis://api:CONTRASEÑA@redis-cache.railway.internal:6379` (y equivalentes). Ojo: sin un
+archivo ACL persistente, estos usuarios se pierden si Redis se reinicia; en ese caso las URLs fallan
+y la API no arranca (falla cerrado). Si prefieres no administrarlo, la separación en dos instancias y
+el prefijo en código siguen activos. Así se probó localmente: `docker/redis/entrypoint.sh`.
+
+## 7. Comprobar
 
 - `https://<dominio>/` muestra «Iniciar sesión».
 - `https://<dominio>/api/v1/me` sin token responde 401 `no_autenticado`.
@@ -86,9 +151,12 @@ cada despliegue; si falla, Railway no publica la versión nueva. Healthcheck: `/
 
 Ver la sección correspondiente del README: imágenes construidas desde estos Dockerfiles, Postgres 16
 con pgvector, migraciones con el rol administrativo, API con `mh_app`, `create-admin`, y el inicio de
-sesión completo con MFA por el navegador contra el contenedor `web`.
+sesión completo con MFA por el navegador contra el contenedor `web`. Además (incremento 10): Redis
+caché y broker con ACL, worker Celery en su contenedor (usuario sin privilegios) indexando un PDF y
+el asistente respondiendo con cita y desde caché.
 
-Fuentes: [Railway private networking](https://docs.railway.com/networking/private-networking/how-it-works),
+Fuentes: [pgvector en Railway (la plantilla estándar no la incluye)](https://station.railway.com/questions/pgvector-extension-missing-in-official-r-4366f818),
+[Railway private networking](https://docs.railway.com/networking/private-networking/how-it-works),
 [pre-deploy command](https://docs.railway.com/guides/pre-deploy-command),
 [Config as Code](https://docs.railway.com/reference/config-as-code),
 [Infrastructure as Code](https://docs.railway.com/infrastructure-as-code).

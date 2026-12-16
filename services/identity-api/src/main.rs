@@ -84,6 +84,7 @@ async fn main() -> anyhow::Result<()> {
         ),
         None => tracing::warn!("MH_PAC_MODE no definida: timbrado deshabilitado"),
     }
+    let rag = rag_from_env().await?;
     // Doble pila: la red privada de Railway resuelve `*.railway.internal` a
     // IPv6 (solo IPv6 en entornos anteriores a oct-2025). `::` acepta IPv4 e
     // IPv6 en Linux; si el contenedor no tiene IPv6, se cae a IPv4.
@@ -100,7 +101,8 @@ async fn main() -> anyhow::Result<()> {
         router(
             AppState::new(pool.clone(), connector_key)
                 .with_pac(pac)
-                .with_auth_key(auth_key),
+                .with_auth_key(auth_key)
+                .with_rag(rag),
         ),
     )
     .with_graceful_shutdown(shutdown())
@@ -124,4 +126,69 @@ async fn shutdown() {
     let term = std::future::pending::<()>();
     tokio::select! { _ = ctrl_c => {}, _ = term => {} }
     tracing::info!("SIGTERM recibido, cerrando");
+}
+
+/// Asistente y documentos. Todo lo externo es opcional y se anuncia:
+/// sin `ANTHROPIC_API_KEY` / `VOYAGE_API_KEY` los proveedores son simulados;
+/// sin `REDIS_CACHE_URL` no hay caché; sin `REDIS_BROKER_URL` no se encola.
+async fn rag_from_env() -> anyhow::Result<identity_api::RagState> {
+    use mh_rag::{assistant::Assistant, cache::Cache, embed::Embedder, llm::ChatProvider, EnvName};
+    let env_raw = std::env::var("MH_ENV").unwrap_or_else(|_| "dev".into());
+    let env = EnvName::parse(&env_raw)
+        .context("MH_ENV debe ser minúsculas sin símbolos (dev, staging, prod)")?;
+    let cache = match std::env::var("REDIS_CACHE_URL") {
+        Ok(u) if !u.trim().is_empty() => Cache::connect(env.clone(), &u)
+            .await
+            .context("REDIS_CACHE_URL: no se pudo conectar")?,
+        _ => {
+            tracing::warn!("REDIS_CACHE_URL no definida: caché del asistente apagada");
+            Cache::disabled(env.clone())
+        }
+    };
+    let broker = match std::env::var("REDIS_BROKER_URL") {
+        Ok(u) if !u.trim().is_empty() => Some(
+            mh_rag::queue::Broker::connect(&env, &u)
+                .await
+                .context("REDIS_BROKER_URL: no se pudo conectar")?,
+        ),
+        _ => None,
+    };
+    if std::env::var("REDIS_CACHE_URL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .is_some()
+        && std::env::var("REDIS_CACHE_URL").ok() == std::env::var("REDIS_BROKER_URL").ok()
+    {
+        anyhow::bail!("REDIS_CACHE_URL y REDIS_BROKER_URL deben ser instancias distintas");
+    }
+    let inline_worker = match (&broker, std::env::var("RAG_INLINE_WORKER_DATABASE_URL")) {
+        (None, Ok(u)) if !u.trim().is_empty() => {
+            tracing::warn!("indexación EN LÍNEA (solo desarrollo, sin Celery, sin PDF)");
+            Some(mh_db::connect(&u, 2).await?)
+        }
+        (None, _) => {
+            tracing::warn!(
+                "REDIS_BROKER_URL no definida: los documentos quedan pendientes de indexar"
+            );
+            None
+        }
+        _ => None,
+    };
+    let embedder = Embedder::from_env();
+    let provider = ChatProvider::from_env();
+    if embedder.is_simulated() {
+        tracing::warn!("VOYAGE_API_KEY no definida: embeddings SIMULADOS (no semánticos)");
+    }
+    if provider.is_simulated() {
+        tracing::warn!("ANTHROPIC_API_KEY no definida: asistente en modo SIMULADO (extractivo)");
+    }
+    Ok(identity_api::RagState {
+        assistant: Assistant {
+            cache,
+            embedder,
+            provider,
+        },
+        broker,
+        inline_worker,
+    })
 }

@@ -3,6 +3,11 @@ import { z } from 'zod';
 import { api, qk } from './client';
 import {
   ActiveContext,
+  AskResponse,
+  AssistantStatus,
+  DocumentRow,
+  ProjectMember,
+  UploadedDocument,
   CompanyBadge,
   CreatedUser,
   Member,
@@ -531,4 +536,83 @@ export function useMemberMutations() {
     onSettled: refresh,
   });
   return { create, revoke };
+}
+
+// ---- Documentos y asistente ----
+
+export function useAssistantStatus() {
+  const c = useCompanyId();
+  return useQuery({ queryKey: qk.assistantStatus(c), queryFn: () => api('/api/v1/assistant/status', AssistantStatus) });
+}
+
+export function useDocuments() {
+  const c = useCompanyId();
+  return useQuery({
+    queryKey: qk.documents(c),
+    queryFn: () => api('/api/v1/documents', z.array(DocumentRow)),
+    // Mientras haya documentos en indexación, se refresca cada 2 s.
+    refetchInterval: (q) =>
+      q.state.data?.some((d) => d.status === 'pending' || d.status === 'indexing') ? 2000 : false,
+  });
+}
+
+export type UploadInput = {
+  title: string;
+  file_name: string;
+  content_base64: string;
+  project_id: string | null;
+  allowed_roles: string[];
+};
+
+export function useDocumentMutations() {
+  const c = useCompanyId();
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: qk.documents(c) });
+  const upload = useMutation({
+    mutationFn: (b: UploadInput) => api('/api/v1/documents', UploadedDocument, { method: 'POST', body: b }),
+    onSettled: refresh,
+  });
+  const archive = useMutation({
+    mutationFn: (d: { id: string; row_version: number }) =>
+      api(`/api/v1/documents/${d.id}/archive`, DocumentRow, { method: 'POST', body: { row_version: d.row_version } }),
+    onSettled: refresh,
+  });
+  const reindex = useMutation({
+    mutationFn: (id: string) => api(`/api/v1/documents/${id}/reindex`, z.object({ queued: z.boolean() }), { method: 'POST' }),
+    onSettled: refresh,
+  });
+  return { upload, archive, reindex };
+}
+
+export function useAsk() {
+  return useMutation({
+    mutationFn: (b: { question: string; project_id: string | null }) =>
+      api('/api/v1/assistant/ask', AskResponse, { method: 'POST', body: b }),
+  });
+}
+
+export function useProjectMembers(projectId: string | null) {
+  const c = useCompanyId();
+  return useQuery({
+    queryKey: qk.projectMembers(c, projectId ?? ''),
+    enabled: !!projectId,
+    queryFn: () => api(`/api/v1/projects/${projectId}/members`, z.array(ProjectMember)),
+  });
+}
+
+export function useProjectMemberMutations(projectId: string) {
+  const c = useCompanyId();
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: qk.projectMembers(c, projectId) });
+  const add = useMutation({
+    mutationFn: (user_id: string) =>
+      api(`/api/v1/projects/${projectId}/members`, z.null(), { method: 'POST', body: { user_id } }),
+    onSettled: refresh,
+  });
+  const remove = useMutation({
+    mutationFn: (user_id: string) =>
+      api(`/api/v1/projects/${projectId}/members/${user_id}`, z.null(), { method: 'DELETE' }),
+    onSettled: refresh,
+  });
+  return { add, remove };
 }

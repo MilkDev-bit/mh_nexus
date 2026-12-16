@@ -1,0 +1,7 @@
+# Versiones fijadas (probadas 16-dic-2026 con Python 3.13).
+celery[redis]==5.7.0
+kombu==5.7.0
+redis==8.2.1
+psycopg[binary]==3.3.10
+pypdf==7.4.0
+httpx==0.29.0

@@ -83,6 +83,9 @@ export const qk = {
   invoiceable: (c: string, order: string) => ['company', c, 'orders', order, 'invoiceable'] as const,
   payments: (c: string) => ['company', c, 'payments'] as const,
   members: (c: string) => ['company', c, 'admin', 'users'] as const,
+  documents: (c: string) => ['company', c, 'documents'] as const,
+  assistantStatus: (c: string) => ['company', c, 'assistant', 'status'] as const,
+  projectMembers: (c: string, p: string) => ['company', c, 'projects', p, 'members'] as const,
 };
 
 /**
@@ -125,7 +128,11 @@ export function errorMessage(e: unknown): string {
       case 503:
         return 'Servicio no configurado en el servidor (conectores: llave maestra; facturación: PAC de timbrado).';
       case 413:
-        return 'El archivo es demasiado grande (máximo 2 MiB).';
+        return 'El archivo es demasiado grande.';
+      case 429:
+        return 'Hiciste demasiadas consultas en un minuto. Espera un momento.';
+      case 502:
+        return 'El proveedor externo (modelo de IA o embeddings) no respondió. Intenta de nuevo.';
       case 422:
         return `Datos inválidos: ${e.detail ?? e.code}`;
       default:

@@ -42,6 +42,7 @@ export function TopBar() {
         <NavLink to="/obras">Obras</NavLink>
         <NavLink to="/ventas">Ventas</NavLink>
         <NavLink to="/compras">Compras</NavLink>
+        <NavLink to="/asistente">Asistente</NavLink>
         {companyId && <AdminLinks key={companyId} />}
       </nav>
       <label className="company-select" data-testid="company-selector">

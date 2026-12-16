@@ -31,7 +31,7 @@ export default async function globalSetup() {
   });
   const seed = JSON.parse(
     execFileSync(resolve(root, 'target/debug/mh-dev-seed'), { cwd: root, encoding: 'utf8' }),
-  ) as { app_url: string; database: string };
+  ) as { app_url: string; worker_url: string; database: string };
   const log = openSync(resolve(here, '..', 'test-results-api.log'), 'w');
   const api = spawn(resolve(root, 'target/debug/identity-api'), [], {
     cwd: root,
@@ -46,6 +46,9 @@ export default async function globalSetup() {
       MH_PAC_MODE: 'simulado',
       // Llave del secreto TOTP SOLO de prueba (ficticia).
       MH_AUTH_MASTER_KEY: E2E_AUTH_KEY,
+      // Asistente: sin Redis ni llaves de IA (todo simulado y anunciado);
+      // indexación en línea con el rol worker de la base de prueba.
+      RAG_INLINE_WORKER_DATABASE_URL: seed.worker_url,
     },
     stdio: ['ignore', log, log],
     detached: true,

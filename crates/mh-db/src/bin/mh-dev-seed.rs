@@ -6,6 +6,7 @@
 //!   cargo run -p mh-db --features test-harness --bin mh-dev-seed -- --drop <db>
 
 use mh_db::testing::TestDb;
+use sqlx::ConnectOptions;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -25,6 +26,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = serde_json::json!({
         "database": db.name,
         "app_url": db.app_url(),
+        "worker_url": db.worker.connect_options().to_url_lossy().to_string(),
         "companies": { "mh": s.mh, "mjgv": s.mjgv, "cfn": s.cfn },
         "tokens": {
             "ana": s.ana_token, "beto": s.beto_token, "carla": s.carla_token,

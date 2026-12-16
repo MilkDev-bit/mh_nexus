@@ -16,6 +16,8 @@ use uuid::Uuid;
 
 pub const APP_TEST_ROLE: &str = "mh_app_test";
 const APP_TEST_PASSWORD: &str = "solo-pruebas-locales";
+/// Rol de login del worker de indexación (miembro de `mh_worker_rw`).
+pub const WORKER_TEST_ROLE: &str = "mh_worker_test";
 
 /// Tres razones sociales ficticias, con la estructura real descrita.
 #[derive(Debug, Clone)]
@@ -51,6 +53,8 @@ pub struct TestDb {
     pub name: String,
     pub admin: PgPool,
     pub app: PgPool,
+    /// Conexión como worker de indexación RAG (sin acceso al resto del ERP).
+    pub worker: PgPool,
     pub seed: Seed,
     root: PgPool,
 }
@@ -91,6 +95,20 @@ impl TestDb {
         sqlx::query(&format!("GRANT CONNECT ON DATABASE {name} TO mh_app_rw"))
             .execute(&admin)
             .await?;
+        sqlx::raw_sql(&format!(
+            "DO $$ BEGIN
+               IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{WORKER_TEST_ROLE}') THEN
+                 CREATE ROLE {WORKER_TEST_ROLE} LOGIN PASSWORD '{APP_TEST_PASSWORD}'
+                   NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE IN ROLE mh_worker_rw;
+               END IF;
+             EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
+             END $$;"
+        ))
+        .execute(&admin)
+        .await?;
+        sqlx::query(&format!("GRANT CONNECT ON DATABASE {name} TO mh_worker_rw"))
+            .execute(&admin)
+            .await?;
 
         let app_opts = root_opts
             .clone()
@@ -98,12 +116,19 @@ impl TestDb {
             .username(APP_TEST_ROLE)
             .password(APP_TEST_PASSWORD);
         let app = connect(app_opts.to_url_lossy().as_str(), 4).await?;
+        let worker_opts = root_opts
+            .clone()
+            .database(&name)
+            .username(WORKER_TEST_ROLE)
+            .password(APP_TEST_PASSWORD);
+        let worker = connect(worker_opts.to_url_lossy().as_str(), 2).await?;
 
         let seed = seed(&admin).await?;
         Ok(Self {
             name,
             admin,
             app,
+            worker,
             seed,
             root,
         })
@@ -117,6 +142,7 @@ impl TestDb {
     /// Cierra conexiones y borra la base.
     pub async fn drop(self) {
         self.app.close().await;
+        self.worker.close().await;
         self.admin.close().await;
         let _ = sqlx::query(&format!(
             "DROP DATABASE IF EXISTS {} WITH (FORCE)",

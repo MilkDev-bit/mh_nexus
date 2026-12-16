@@ -29,7 +29,11 @@ migrations/002_sales.sql   partidas de OV, máquina de estados, folios, totales,
 migrations/003…007         compras, conectores, costos solo-Nexus, rentabilidad, facturación CFDI
 crates/mh-connectors       webhooks firmados (HMAC), llaves cifradas, inbox/outbox
 crates/mh-invoicing        CFDI 4.0 de ingreso, cobranza y REP (XML sin sello, PAC simulado)
-docker-compose.yml         espejo local (pgvector/pg16 + migrate + identity-api)
+crates/mh-auth             inicio de sesión con contraseña Argon2id + TOTP obligatorio
+crates/mh-rag              documentos, búsqueda híbrida, asistente IA, caché Redis, cola Celery
+workers/rag                worker Celery (Python) que extrae texto (PDF/TXT/MD) e indexa
+migrations/008…009         autenticación; documentos y RAG (pgvector + tsvector)
+docker-compose.yml         espejo local (pgvector/pg16, migrate, identity-api, web, 2 Redis, worker)
 services/identity-api/{Dockerfile,railway.toml}
 .github/workflows/ci.yml   fmt + clippy -D warnings + pruebas con Postgres
 docs/                      decisiones de arquitectura y matriz de seguridad inicial
@@ -94,7 +98,7 @@ Requisitos: Rust estable y PostgreSQL 16+ (o Docker).
 cp .env.example .env            # cambia las contraseñas
 docker compose up -d postgres
 export MH_TEST_ADMIN_URL=postgres://mh_admin:<POSTGRES_PASSWORD>@127.0.0.1:5432/postgres
-cargo test --workspace          # 95 pruebas (unitarias, de BD y HTTP)
+cargo test --workspace          # 110 pruebas (unitarias, de BD y HTTP)
 
 docker compose run --rm migrate # aplica 001_init.sql con el rol administrativo
 docker compose up identity-api  # http://127.0.0.1:8080/healthz
@@ -108,7 +112,7 @@ Sin Docker: `psql -v ON_ERROR_STOP=1 -f migrations/001_init.sql` también funcio
 cp .env.example .env              # contraseñas y llaves (openssl rand -hex 32)
 docker compose up -d postgres
 docker compose --profile tools run --rm migrate
-docker compose up -d identity-api web            # http://127.0.0.1:8081
+docker compose up -d identity-api web redis-cache redis-broker rag-worker   # http://127.0.0.1:8081
 docker compose --profile tools run --rm migrate identity-api create-admin admin@empresa.mx "Nombre" RFC
 ```
 
@@ -119,7 +123,7 @@ Guía paso a paso en [docs/railway.md](docs/railway.md) (roles, variables, prime
 
 ## Evidencia y límites (honesto)
 
-- Probado en este entorno: Rust 1.97, PostgreSQL 16.15. 95 pruebas Rust y 37 e2e de Playwright pasan, clippy `-D warnings` limpio.
+- Probado en este entorno: Rust 1.97, PostgreSQL 16.15 + pgvector, Redis 7.0, Python 3.13. 110 pruebas Rust, 40 e2e de Playwright y 3 de Python pasan, clippy `-D warnings` limpio.
   Se levantó el binario real: `migrate`, `/healthz` 200, `/readyz` 200, 401 sin token, cierre por SIGTERM.
 - **Docker probado el 16-dic-2026** con las mismas imágenes que construye Railway: API 127 MB (sin apt
   en la imagen final) y web 102 MB. Postgres 16 + pgvector, migraciones con el rol administrativo, API
@@ -341,8 +345,75 @@ nivel grupo, porque una cuenta puede estar en varias razones sociales); passkeys
 nuevo inicio de sesión; vencimiento por inactividad. Los tokens de la semilla de pruebas siguen
 funcionando solo en bases de prueba.
 
+## Asistente IA, documentos, Redis y worker (incremento 10)
+
+Crate `mh-rag`, `migrations/009_rag.sql`, worker `workers/rag` y pantalla `/asistente`.
+
+```
+navegador → web (Caddy) → identity-api ──► PostgreSQL (RLS: empresa + rol + obra)
+                              │  └─ LPUSH {env}.rag_index (solo ids) ─► Redis broker ─► rag-worker (Celery)
+                              │                                                   └─► PostgreSQL (rol mh_worker)
+                              ├─ GET/SET {env}:{company_id}:rag:ans:… ─► Redis caché
+                              └─ Claude API (solo backend, sin herramientas)
+```
+
+**Qué garantiza y cómo** (todo con pruebas):
+
+- **Filtro antes de recuperar y antes de responder.** Documentos y fragmentos tienen RLS forzada por
+  empresa y además una política **restrictiva** por rol y obra (`mh.can_read_document`). La búsqueda
+  (`mh.rag_search`) corre con los permisos de quien pregunta: lo que no puede ver nunca sale de
+  PostgreSQL, ni hacia el modelo. Un documento puede limitarse a una obra: solo lo consultan sus
+  integrantes (con el rol permitido) y los admin. Los integrantes de obra los asigna un admin.
+- **Búsqueda híbrida**: vector (pgvector, coseno, HNSW) + texto (`tsvector` en español) con fusión RRF.
+- **Citas verificables**: cada fragmento va con etiqueta F1…Fn; las citas del modelo se comparan con
+  lo entregado y las inventadas se descartan (y se marca). La respuesta muestra el texto citado.
+- **Inyección indirecta**: los fragmentos van como datos no confiables (no pueden cerrar su etiqueta),
+  el mensaje de sistema prohíbe seguir instrucciones de documentos y frases típicas se marcan en la
+  respuesta y la bitácora. El asistente **no tiene herramientas**: no puede modificar nada.
+- **Caché Redis segmentada**: llave `{env}:{company_id}:rag:ans:{roles}-{obras}:{versión del índice}:{hash}`;
+  solo la construye `Keys` (no hay llave sin empresa). Se invalida sola al cambiar documentos. Con
+  ACL, el usuario de la API solo puede tocar llaves `{env}:*`.
+- **Límite**: 20 preguntas por minuto por usuario (Redis; si Redis cae, contador en memoria).
+- **Broker separado**: otro Redis; la API solo puede `LPUSH` a `{env}.rag_index` (ACL). Mensajes Celery
+  en JSON con **solo** `company_id` y `document_id`: nunca texto, archivos ni secretos. El worker tiene
+  una lista cerrada de tareas (`mh.rag.index_document`), sin pickle ni backend de resultados.
+- **Worker con rol propio** (`mh_worker_rw`): solo lee documentos y escribe fragmentos de la empresa
+  que fija por transacción; no puede leer ventas, facturas, usuarios ni credenciales (probado). La
+  regla de acceso de cada fragmento la copia PostgreSQL del documento, no el worker.
+- **Bitácora**: cada pregunta queda en `mh.assistant_queries`; cada quien ve las suyas, el admin las de
+  su empresa.
+
+**Simulado y anunciado** (en la pantalla y en cada respuesta) mientras no haya llaves:
+
+| Pieza | Sin llave | Con llave |
+|---|---|---|
+| Respuestas | extractivas: muestra los fragmentos más relevantes con su cita | `ANTHROPIC_API_KEY` → Claude (`claude-opus-5-5`, salida JSON con esquema, `fallbacks: default`) |
+| Embeddings | `sim-hash-v1`: hashing de palabras, **no semántico** (Rust y Python dan el mismo vector, probado) | `VOYAGE_API_KEY` → `voyage-3.5` (1024 dim) |
+
+La llamada a Claude está implementada y probada contra respuestas de ejemplo (formato, rechazo,
+citas inventadas), pero **no contra la API real**: falta tu llave. Al cambiar de embeddings, reindexa
+(cada fragmento guarda su modelo y solo se compara con el mismo).
+
+**Probado en vivo aquí (16-dic-2026)**: API real + Redis caché y broker reales con ACL + worker Celery
+real (también en su contenedor, usuario sin privilegios) + PDF real → indexado → pregunta → cita →
+segunda pregunta desde caché; otra persona con otros roles no recibe la respuesta cacheada.
+
+| Método y ruta | Quién |
+|---|---|
+| `GET /api/v1/assistant/status` | miembro (dice qué está simulado) |
+| `POST /api/v1/assistant/ask` `{question, project_id?}` | miembro |
+| `GET /api/v1/assistant/history` | propias; admin todas |
+| `GET/POST /api/v1/documents` (JSON con `content_base64`, máx. 10 MB, .pdf/.txt/.md) | miembro; debe incluir un rol propio |
+| `POST /api/v1/documents/{id}/archive` · `/reindex` | quien lo subió o admin |
+| `GET/POST /api/v1/projects/{id}/members` · `DELETE …/{user}` | admin |
+
+Pendiente de este bloque: R2 para originales (hoy en `mh.document_blobs`, misma llave
+`{company_id}/{document_id}`), OCR de PDF escaneados, cálculos deterministas en Rust para preguntas
+numéricas (hoy el asistente se niega a inventar cifras), y probar con tus llaves de Anthropic y Voyage.
+
 ## Siguientes incrementos propuestos
 
-1. Elegir PAC e integrar el timbrado real (necesita contrato y CSD cargado en la bóveda del PAC, fuera de este repositorio).
-2. Desplegar en Railway siguiendo docs/railway.md (requiere tu cuenta).
-3. Después: nómina CONTPAQi, mensajería, RAG y migrador de Odoo.
+1. Desplegar en Railway siguiendo docs/railway.md (requiere tu cuenta).
+2. Elegir PAC e integrar el timbrado real (necesita contrato y CSD cargado en la bóveda del PAC, fuera de este repositorio).
+3. Pendientes del prompt maestro: mensajería (WebSockets), contabilidad y bancos, nómina CONTPAQi,
+   migrador de Odoo, conciliación bancaria y CONTPAQi en workers, layout PDF Bubble, R2.

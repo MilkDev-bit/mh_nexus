@@ -1,9 +1,10 @@
-# Espejo local de Railway: PostgreSQL 16 con pgvector + identity-api.
+# Espejo local de Railway: PostgreSQL 16 con pgvector, identity-api, web,
+# dos Redis (caché y broker, separados y con ACL) y el worker de indexación RAG.
 # Uso:
 #   cp .env.example .env   # y cambia las contraseñas
 #   docker compose up -d postgres
 #   docker compose run --rm migrate
-#   docker compose up -d identity-api web
+#   docker compose up -d identity-api web redis-cache redis-broker rag-worker
 #   docker compose run --rm migrate identity-api create-admin admin@empresa.mx "Nombre" RFC
 #   → http://127.0.0.1:8081 (SPA + /api por la red interna, como en Railway)
 services:
@@ -14,6 +15,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?define POSTGRES_PASSWORD en .env}
       POSTGRES_DB: mh_nexus
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?define APP_DB_PASSWORD en .env}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?define WORKER_DB_PASSWORD en .env}
     ports: ["127.0.0.1:5432:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -40,8 +42,46 @@ services:
       MH_CONNECTOR_MASTER_KEY: ${MH_CONNECTOR_MASTER_KEY:-}
       MH_PAC_MODE: ${MH_PAC_MODE:-}
       MH_AUTH_MASTER_KEY: ${MH_AUTH_MASTER_KEY:-}
+      MH_ENV: ${MH_ENV:-dev}
+      REDIS_CACHE_URL: redis://api:${REDIS_CACHE_API_PASSWORD}@redis-cache:6379/0
+      REDIS_BROKER_URL: redis://api:${REDIS_BROKER_API_PASSWORD}@redis-broker:6379/0
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
     ports: ["127.0.0.1:8080:8080"]
-    depends_on: { postgres: { condition: service_healthy } }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis-cache: { condition: service_started }
+      redis-broker: { condition: service_started }
+
+  redis-cache:
+    image: redis:7-alpine
+    entrypoint: ["/bin/sh", "/opt/mh/entrypoint.sh"]
+    environment:
+      ROLE: cache
+      MH_ENV: ${MH_ENV:-dev}
+      REDIS_API_PASSWORD: ${REDIS_CACHE_API_PASSWORD:?define REDIS_CACHE_API_PASSWORD en .env}
+    volumes: ["./docker/redis/entrypoint.sh:/opt/mh/entrypoint.sh:ro"]
+
+  redis-broker:
+    image: redis:7-alpine
+    entrypoint: ["/bin/sh", "/opt/mh/entrypoint.sh"]
+    environment:
+      ROLE: broker
+      MH_ENV: ${MH_ENV:-dev}
+      REDIS_API_PASSWORD: ${REDIS_BROKER_API_PASSWORD:?define REDIS_BROKER_API_PASSWORD en .env}
+      REDIS_WORKER_PASSWORD: ${REDIS_BROKER_WORKER_PASSWORD:?define REDIS_BROKER_WORKER_PASSWORD en .env}
+    volumes: ["./docker/redis/entrypoint.sh:/opt/mh/entrypoint.sh:ro"]
+
+  rag-worker:
+    build: { context: ./workers/rag }
+    environment:
+      MH_ENV: ${MH_ENV:-dev}
+      WORKER_DATABASE_URL: postgres://mh_worker:${WORKER_DB_PASSWORD}@postgres:5432/mh_nexus
+      REDIS_BROKER_URL: redis://worker:${REDIS_BROKER_WORKER_PASSWORD}@redis-broker:6379/0
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis-broker: { condition: service_started }
 
   web:
     build: { context: ./frontend, dockerfile: Dockerfile }

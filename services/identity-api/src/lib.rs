@@ -8,6 +8,7 @@ pub mod error;
 pub mod invoicing_routes;
 pub mod profitability_routes;
 pub mod purchase_routes;
+pub mod rag_routes;
 pub mod routes;
 pub mod sales_routes;
 
@@ -31,6 +32,33 @@ pub struct AppState {
     /// Llave del secreto TOTP (`MH_AUTH_MASTER_KEY`). Sin ella el alta y la
     /// verificación del segundo factor responden 503.
     pub auth_key: Option<Arc<AuthKey>>,
+    /// Documentos y asistente (proveedores simulados si faltan llaves).
+    pub rag: Arc<RagState>,
+}
+
+pub struct RagState {
+    pub assistant: mh_rag::assistant::Assistant,
+    /// Broker de Celery (`REDIS_BROKER_URL`).
+    pub broker: Option<mh_rag::queue::Broker>,
+    /// Solo desarrollo: indexa en el proceso con un pool del rol worker.
+    pub inline_worker: Option<PgPool>,
+}
+
+impl RagState {
+    /// Sin Redis ni llaves: caché apagada, proveedores simulados.
+    pub fn simulated() -> Self {
+        Self {
+            assistant: mh_rag::assistant::Assistant {
+                cache: mh_rag::cache::Cache::disabled(
+                    mh_rag::EnvName::parse("dev").unwrap_or_else(|| unreachable!()),
+                ),
+                embedder: mh_rag::embed::Embedder::Simulated,
+                provider: mh_rag::llm::ChatProvider::Simulated,
+            },
+            broker: None,
+            inline_worker: None,
+        }
+    }
 }
 
 impl AppState {
@@ -40,7 +68,13 @@ impl AppState {
             connector_key: connector_key.map(Arc::new),
             pac: None,
             auth_key: None,
+            rag: Arc::new(RagState::simulated()),
         }
+    }
+
+    pub fn with_rag(mut self, rag: RagState) -> Self {
+        self.rag = Arc::new(rag);
+        self
     }
 
     pub fn with_auth_key(mut self, key: Option<AuthKey>) -> Self {
@@ -211,6 +245,25 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/payments/{id}/rep/xml",
             get(invoicing_routes::rep_xml),
+        )
+        .route("/api/v1/assistant/status", get(rag_routes::status))
+        .route("/api/v1/assistant/ask", post(rag_routes::ask))
+        .route("/api/v1/assistant/history", get(rag_routes::history))
+        .route(
+            "/api/v1/documents",
+            get(rag_routes::list)
+                .post(rag_routes::upload)
+                .layer(DefaultBodyLimit::max(rag_routes::UPLOAD_BODY_LIMIT)),
+        )
+        .route("/api/v1/documents/{id}/archive", post(rag_routes::archive))
+        .route("/api/v1/documents/{id}/reindex", post(rag_routes::reindex))
+        .route(
+            "/api/v1/projects/{id}/members",
+            get(rag_routes::list_members).post(rag_routes::add_member),
+        )
+        .route(
+            "/api/v1/projects/{id}/members/{user}",
+            delete(rag_routes::remove_member),
         )
         // Límite general de cuerpo: 256 KiB (el XML tiene su propio límite).
         .layer(DefaultBodyLimit::max(256 * 1024))

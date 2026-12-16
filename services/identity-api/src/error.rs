@@ -13,6 +13,10 @@ pub enum ApiError {
     NotFound,
     Conflict(String),
     Unprocessable(String),
+    /// Límite de consultas excedido.
+    TooManyRequests,
+    /// Falló un proveedor externo (modelo, embeddings, broker).
+    BadGateway,
     /// Servicio sin configurar (p. ej. falta la llave maestra de conectores).
     Unavailable,
     Internal,
@@ -77,6 +81,25 @@ impl From<mh_sales::SalesError> for ApiError {
     }
 }
 
+impl From<mh_rag::RagError> for ApiError {
+    fn from(e: mh_rag::RagError) -> Self {
+        use mh_rag::RagError as E;
+        match e {
+            E::Forbidden => Self::Forbidden,
+            E::NotFound => Self::NotFound,
+            E::Conflict(m) => Self::Conflict(m),
+            E::Invalid(m) => Self::Unprocessable(m),
+            E::RateLimited => Self::TooManyRequests,
+            E::Unavailable => Self::Unavailable,
+            E::Upstream(m) => {
+                tracing::error!(error = %m, "proveedor externo falló");
+                Self::BadGateway
+            }
+            E::Db(e) => e.into(),
+        }
+    }
+}
+
 impl From<mh_db::DbError> for ApiError {
     fn from(e: mh_db::DbError) -> Self {
         tracing::error!(error = %e, "error de base de datos");
@@ -102,6 +125,8 @@ impl IntoResponse for ApiError {
             Self::Conflict(d) => (StatusCode::CONFLICT, "conflicto", Some(d)),
             Self::Unprocessable(d) => (StatusCode::UNPROCESSABLE_ENTITY, "invalido", Some(d)),
             Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "no_configurado", None),
+            Self::TooManyRequests => (StatusCode::TOO_MANY_REQUESTS, "demasiadas_consultas", None),
+            Self::BadGateway => (StatusCode::BAD_GATEWAY, "proveedor_externo", None),
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "error_interno", None),
             Self::Auth(st, c, d) => (st, c, d),
         };
