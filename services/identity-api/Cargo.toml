@@ -14,9 +14,13 @@ mh-connectors.workspace = true
 mh-invoicing.workspace = true
 mh-auth.workspace = true
 mh-rag.workspace = true
+mh-messaging.workspace = true
+mh-accounting.workspace = true
+mh-payroll.workspace = true
+mh-odoo.workspace = true
 base64.workspace = true
 anyhow.workspace = true
-axum.workspace = true
+axum = { workspace = true, features = ["ws"] }
 tokio.workspace = true
 sqlx.workspace = true
 serde.workspace = true
@@ -36,6 +40,8 @@ mh-db = { workspace = true, features = ["test-harness"] }
 base64.workspace = true
 mh-auth.workspace = true
 data-encoding = "2"
+tokio-tungstenite = "0.29"
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 
 [lints]
 workspace = true

@@ -43,6 +43,7 @@ export function TopBar() {
         <NavLink to="/ventas">Ventas</NavLink>
         <NavLink to="/compras">Compras</NavLink>
         <NavLink to="/asistente">Asistente</NavLink>
+        <NavLink to="/mensajes">Mensajes</NavLink>
         {companyId && <AdminLinks key={companyId} />}
       </nav>
       <label className="company-select" data-testid="company-selector">
@@ -97,9 +98,12 @@ function AdminLinks() {
     <>
       {can.readInvoices && <NavLink to="/facturas">Facturas</NavLink>}
       {can.collect && <NavLink to="/cobranza">Cobranza</NavLink>}
+      {can.accounting && <NavLink to="/contabilidad">Contabilidad</NavLink>}
+      {(can.payroll || can.accounting) && <NavLink to="/nomina">Nómina</NavLink>}
       {can.seeProfitability && <NavLink to="/rentabilidad">Rentabilidad</NavLink>}
       {can.admin && <NavLink to="/usuarios">Usuarios</NavLink>}
       {can.admin && <NavLink to="/conectores">Conectores</NavLink>}
+      {can.admin && <NavLink to="/migracion-odoo">Migración Odoo</NavLink>}
     </>
   );
 }

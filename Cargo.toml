@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/mh-core", "crates/mh-db", "crates/mh-sales", "crates/mh-connectors", "crates/mh-invoicing", "crates/mh-auth", "crates/mh-rag", "services/identity-api"]
+members = ["crates/mh-core", "crates/mh-db", "crates/mh-sales", "crates/mh-connectors", "crates/mh-invoicing", "crates/mh-auth", "crates/mh-rag", "crates/mh-messaging", "crates/mh-accounting", "crates/mh-payroll", "crates/mh-odoo", "services/identity-api"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,6 +17,10 @@ mh-connectors = { path = "crates/mh-connectors" }
 mh-invoicing = { path = "crates/mh-invoicing" }
 mh-auth = { path = "crates/mh-auth" }
 mh-rag = { path = "crates/mh-rag" }
+mh-messaging = { path = "crates/mh-messaging" }
+mh-accounting = { path = "crates/mh-accounting" }
+mh-payroll = { path = "crates/mh-payroll" }
+mh-odoo = { path = "crates/mh-odoo" }
 anyhow = "1"
 thiserror = "2"
 axum = "0.8"

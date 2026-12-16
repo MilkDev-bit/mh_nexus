@@ -1,11 +1,15 @@
 //! identity-api: gateway público. Autentica, resuelve la razón social activa
 //! (`X-Company-Id`) y valida membresía vigente antes de tocar cualquier dato.
 
+pub mod accounting_routes;
 pub mod auth_routes;
 pub mod connector_routes;
 pub mod context;
 pub mod error;
 pub mod invoicing_routes;
+pub mod messaging_routes;
+pub mod odoo_routes;
+pub mod payroll_routes;
 pub mod profitability_routes;
 pub mod purchase_routes;
 pub mod rag_routes;
@@ -34,6 +38,8 @@ pub struct AppState {
     pub auth_key: Option<Arc<AuthKey>>,
     /// Documentos y asistente (proveedores simulados si faltan llaves).
     pub rag: Arc<RagState>,
+    /// Avisos de mensajería en tiempo real (memoria o Redis).
+    pub hub: mh_messaging::hub::Hub,
 }
 
 pub struct RagState {
@@ -42,6 +48,8 @@ pub struct RagState {
     pub broker: Option<mh_rag::queue::Broker>,
     /// Solo desarrollo: indexa en el proceso con un pool del rol worker.
     pub inline_worker: Option<PgPool>,
+    /// Originales: R2 (`R2_*`) o la base de datos.
+    pub store: mh_rag::storage::ObjectStore,
 }
 
 impl RagState {
@@ -57,6 +65,7 @@ impl RagState {
             },
             broker: None,
             inline_worker: None,
+            store: mh_rag::storage::ObjectStore::Database,
         }
     }
 }
@@ -69,7 +78,13 @@ impl AppState {
             pac: None,
             auth_key: None,
             rag: Arc::new(RagState::simulated()),
+            hub: mh_messaging::hub::Hub::local(),
         }
+    }
+
+    pub fn with_hub(mut self, hub: mh_messaging::hub::Hub) -> Self {
+        self.hub = hub;
+        self
     }
 
     pub fn with_rag(mut self, rag: RagState) -> Self {
@@ -107,6 +122,184 @@ pub fn router(state: AppState) -> Router {
             post(auth_routes::revoke_role),
         )
         .route("/api/v1/me/companies", get(routes::my_companies))
+        .route("/api/v1/ws", get(messaging_routes::ws))
+        .route(
+            "/api/v1/accounting/accounts",
+            get(accounting_routes::accounts).post(accounting_routes::create_account),
+        )
+        .route(
+            "/api/v1/accounting/accounts/base",
+            post(accounting_routes::load_base_chart),
+        )
+        .route(
+            "/api/v1/accounting/accounts/{id}",
+            patch(accounting_routes::update_account),
+        )
+        .route(
+            "/api/v1/accounting/periods",
+            get(accounting_routes::list_periods),
+        )
+        .route(
+            "/api/v1/accounting/periods/{year}/{month}/close",
+            post(accounting_routes::close_period),
+        )
+        .route(
+            "/api/v1/accounting/periods/{year}/{month}/reopen",
+            post(accounting_routes::reopen_period),
+        )
+        .route(
+            "/api/v1/accounting/entries",
+            get(accounting_routes::list_entries).post(accounting_routes::create_entry),
+        )
+        .route(
+            "/api/v1/accounting/entries/{id}",
+            get(accounting_routes::get_entry)
+                .put(accounting_routes::update_entry)
+                .delete(accounting_routes::delete_entry),
+        )
+        .route(
+            "/api/v1/accounting/entries/{id}/post",
+            post(accounting_routes::post_entry),
+        )
+        .route(
+            "/api/v1/accounting/entries/{id}/reverse",
+            post(accounting_routes::reverse_entry),
+        )
+        .route(
+            "/api/v1/accounting/trial-balance",
+            get(accounting_routes::trial_balance),
+        )
+        .route(
+            "/api/v1/banks/accounts",
+            get(accounting_routes::bank_accounts).post(accounting_routes::create_bank_account),
+        )
+        .route(
+            "/api/v1/banks/accounts/{id}/import",
+            post(accounting_routes::import_statement).layer(DefaultBodyLimit::max(
+                mh_accounting::banks::MAX_CSV_BYTES + 1024,
+            )),
+        )
+        .route(
+            "/api/v1/banks/accounts/{id}/lines",
+            get(accounting_routes::statement_lines),
+        )
+        .route(
+            "/api/v1/banks/lines/{id}/candidates",
+            get(accounting_routes::candidates),
+        )
+        .route(
+            "/api/v1/banks/lines/{id}/match",
+            post(accounting_routes::match_line),
+        )
+        .route(
+            "/api/v1/banks/lines/{id}/ignore",
+            post(accounting_routes::ignore_line),
+        )
+        .route(
+            "/api/v1/banks/lines/{id}/reopen",
+            post(accounting_routes::reopen_line),
+        )
+        .route(
+            "/api/v1/banks/lines/{id}/entry",
+            post(accounting_routes::entry_from_line),
+        )
+        .route(
+            "/api/v1/payroll/receipts/import",
+            post(payroll_routes::import).layer(DefaultBodyLimit::max(
+                mh_payroll::cfdi_nomina::MAX_XML_BYTES + 1024,
+            )),
+        )
+        .route("/api/v1/payroll/runs", get(payroll_routes::runs))
+        .route("/api/v1/payroll/runs/{id}", get(payroll_routes::run))
+        .route(
+            "/api/v1/payroll/runs/{id}/receipts",
+            get(payroll_routes::receipts),
+        )
+        .route(
+            "/api/v1/payroll/runs/{id}/control",
+            patch(payroll_routes::control_net),
+        )
+        .route(
+            "/api/v1/payroll/runs/{id}/entry",
+            post(payroll_routes::entry),
+        )
+        .route(
+            "/api/v1/payroll/receipts/{id}/lines",
+            get(payroll_routes::receipt_lines),
+        )
+        .route(
+            "/api/v1/payroll/receipts/{id}/cancel",
+            post(payroll_routes::cancel_receipt),
+        )
+        .route(
+            "/api/v1/payroll/receipts/{id}/allocations",
+            get(payroll_routes::allocations).post(payroll_routes::set_allocations),
+        )
+        .route(
+            "/api/v1/payroll/runs/{id}/allocations",
+            get(payroll_routes::run_allocations).post(payroll_routes::allocate_run),
+        )
+        .route(
+            "/api/v1/odoo/batches",
+            get(odoo_routes::batches)
+                .post(odoo_routes::stage)
+                .layer(DefaultBodyLimit::max(
+                    mh_odoo::package::MAX_PACKAGE_BYTES + 1024,
+                )),
+        )
+        .route("/api/v1/odoo/batches/{id}", get(odoo_routes::batch))
+        .route(
+            "/api/v1/odoo/batches/{id}/records",
+            get(odoo_routes::records),
+        )
+        .route(
+            "/api/v1/odoo/batches/{id}/links",
+            patch(odoo_routes::set_link),
+        )
+        .route(
+            "/api/v1/odoo/batches/{id}/commit",
+            post(odoo_routes::commit),
+        )
+        .route(
+            "/api/v1/odoo/batches/{id}/discard",
+            post(odoo_routes::discard),
+        )
+        .route(
+            "/api/v1/odoo/historical-invoices",
+            get(odoo_routes::historical_invoices),
+        )
+        .route(
+            "/api/v1/odoo/historical-invoices/{id}",
+            patch(odoo_routes::relink_invoice),
+        )
+        .route("/api/v1/messaging/people", get(messaging_routes::people))
+        .route(
+            "/api/v1/conversations",
+            get(messaging_routes::list).post(messaging_routes::open),
+        )
+        .route("/api/v1/conversations/{id}", get(messaging_routes::get))
+        .route(
+            "/api/v1/conversations/{id}/members",
+            get(messaging_routes::members).post(messaging_routes::add_members),
+        )
+        .route(
+            "/api/v1/conversations/{id}/members/{user}",
+            delete(messaging_routes::remove_member),
+        )
+        .route(
+            "/api/v1/conversations/{id}/messages",
+            get(messaging_routes::messages)
+                .post(messaging_routes::send)
+                .layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/api/v1/conversations/{id}/read",
+            post(messaging_routes::mark_read),
+        )
+        .route(
+            "/api/v1/messages/{id}/retract",
+            post(messaging_routes::retract),
+        )
         .route("/api/v1/context", get(routes::active_context))
         .route(
             "/api/v1/projects",

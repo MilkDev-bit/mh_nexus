@@ -100,6 +100,19 @@ impl From<mh_rag::RagError> for ApiError {
     }
 }
 
+impl From<mh_messaging::MessagingError> for ApiError {
+    fn from(e: mh_messaging::MessagingError) -> Self {
+        use mh_messaging::MessagingError as E;
+        match e {
+            E::Forbidden => Self::Forbidden,
+            E::NotFound => Self::NotFound,
+            E::Conflict(m) => Self::Conflict(m),
+            E::Invalid(m) => Self::Unprocessable(m),
+            E::Db(e) => e.into(),
+        }
+    }
+}
+
 impl From<mh_db::DbError> for ApiError {
     fn from(e: mh_db::DbError) -> Self {
         tracing::error!(error = %e, "error de base de datos");

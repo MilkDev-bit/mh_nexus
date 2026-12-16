@@ -85,6 +85,7 @@ fn role_str(r: Role) -> &'static str {
         Role::Billing => "billing",
         Role::Purchasing => "purchasing",
         Role::Payments => "payments",
+        Role::Accounting => "accounting",
         Role::Admin => "admin",
     }
 }

@@ -30,7 +30,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "companies": { "mh": s.mh, "mjgv": s.mjgv, "cfn": s.cfn },
         "tokens": {
             "ana": s.ana_token, "beto": s.beto_token, "carla": s.carla_token,
-            "dana": s.dana_token, "eli": s.eli_token, "fer": s.fer_token, "gil": s.gil_token,
+            "dana": s.dana_token, "eli": s.eli_token, "fer": s.fer_token, "gil": s.gil_token, "hugo": s.hugo_token, "iris": s.iris_token,
         },
     });
     println!("{out}");

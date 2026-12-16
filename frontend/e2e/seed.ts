@@ -8,7 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 export interface Seed {
   companies: { mh: string; mjgv: string; cfn: string };
-  tokens: { ana: string; beto: string; carla: string; dana: string; eli: string; fer: string; gil: string };
+  tokens: { ana: string; beto: string; carla: string; dana: string; eli: string; fer: string; gil: string; hugo: string; iris: string };
 }
 
 export function seed(): Seed {

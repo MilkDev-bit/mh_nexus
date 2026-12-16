@@ -86,7 +86,25 @@ export const qk = {
   documents: (c: string) => ['company', c, 'documents'] as const,
   assistantStatus: (c: string) => ['company', c, 'assistant', 'status'] as const,
   projectMembers: (c: string, p: string) => ['company', c, 'projects', p, 'members'] as const,
+  conversations: (c: string) => ['company', c, 'conversations'] as const,
+  conversationMessages: (c: string, id: string) => ['company', c, 'conversations', id, 'messages'] as const,
+  conversationMembers: (c: string, id: string) => ['company', c, 'conversations', id, 'members'] as const,
+  people: (c: string) => ['company', c, 'people'] as const,
+  accounts: (c: string) => ['company', c, 'accounting', 'accounts'] as const,
+  entries: (c: string, y: number, m: number) => ['company', c, 'accounting', 'entries', y, m] as const,
+  entry: (c: string, id: string) => ['company', c, 'accounting', 'entry', id] as const,
+  trialBalance: (c: string, y: number, m: number) => ['company', c, 'accounting', 'trial', y, m] as const,
+  periods: (c: string) => ['company', c, 'accounting', 'periods'] as const,
+  bankAccounts: (c: string) => ['company', c, 'accounting', 'banks'] as const,
+  bankLines: (c: string, b: string, s: string) => ['company', c, 'accounting', 'banks', b, s] as const,
+  candidates: (c: string, l: string) => ['company', c, 'accounting', 'candidates', l] as const,
 };
+
+/** URL del WebSocket (mismo origen que la API). */
+export function wsUrl(): string {
+  if (BASE) return `${BASE.replace(/^http/, 'ws')}/api/v1/ws`;
+  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/ws`;
+}
 
 /**
  * Descarga un archivo autenticado (p. ej. el XML de un CFDI) sin exponer el

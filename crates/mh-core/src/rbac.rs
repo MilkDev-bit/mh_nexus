@@ -12,6 +12,8 @@ pub enum Role {
     Billing,
     Purchasing,
     Payments,
+    /// Contabilidad: catálogo, pólizas, periodos y conciliación bancaria.
+    Accounting,
     Admin,
 }
 
@@ -25,6 +27,7 @@ impl FromStr for Role {
             "billing" => Self::Billing,
             "purchasing" => Self::Purchasing,
             "payments" => Self::Payments,
+            "accounting" => Self::Accounting,
             "admin" => Self::Admin,
             _ => return Err(()),
         })

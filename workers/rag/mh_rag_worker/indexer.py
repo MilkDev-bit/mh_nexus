@@ -16,6 +16,7 @@ import psycopg
 from .chunking import chunk_text
 from .embeddings import Embedder, to_pg
 from .extract import extract_text
+from .storage import read_original
 
 
 class Skip(Exception):
@@ -41,18 +42,19 @@ def index_document(company_id: str, document_id: str, embedder: Embedder | None 
             with conn.cursor() as cur:
                 _set_company(cur, company_id)
                 cur.execute(
-                    "SELECT mime, status FROM mh.documents WHERE id = %s FOR UPDATE", (document_id,)
+                    "SELECT mime, status, storage_backend, sha256 FROM mh.documents "
+                    "WHERE id = %s FOR UPDATE",
+                    (document_id,),
                 )
                 row = cur.fetchone()
                 if row is None:
                     raise Skip("no existe en esta empresa")
-                mime, status = row
+                mime, status, backend, sha = row
                 if status == "archived":
                     raise Skip("archivado")
-                cur.execute("SELECT content FROM mh.document_blobs WHERE document_id = %s", (document_id,))
-                (data,) = cur.fetchone()
+                data = read_original(cur, backend, company_id, document_id, sha)
                 cur.execute("UPDATE mh.documents SET status = 'indexing' WHERE id = %s", (document_id,))
-                text = extract_text(mime, bytes(data))
+                text, ocr = extract_text(mime, data)
                 chunks = chunk_text(text)
                 if not chunks:
                     raise ValueError("el documento no tiene texto extraíble (¿PDF escaneado?)")
@@ -67,8 +69,10 @@ def index_document(company_id: str, document_id: str, embedder: Embedder | None 
                     )
                 cur.execute(
                     "UPDATE mh.documents SET status = 'indexed', chunk_count = %s, embedding_model = %s, "
-                    "indexed_at = now(), status_detail = NULL WHERE id = %s",
-                    (len(chunks), embedder.model, document_id),
+                    "indexed_at = now(), ocr_used = %s, status_detail = %s WHERE id = %s",
+                    (len(chunks), embedder.model, ocr,
+                     "texto obtenido por OCR: puede tener errores de lectura" if ocr else None,
+                     document_id),
                 )
             conn.commit()
             return len(chunks)

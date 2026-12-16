@@ -85,6 +85,18 @@ async fn main() -> anyhow::Result<()> {
         None => tracing::warn!("MH_PAC_MODE no definida: timbrado deshabilitado"),
     }
     let rag = rag_from_env().await?;
+    let hub = match std::env::var("REDIS_CACHE_URL") {
+        Ok(u) if !u.trim().is_empty() => {
+            let env = std::env::var("MH_ENV").unwrap_or_else(|_| "dev".into());
+            mh_messaging::hub::Hub::with_redis(&env, &u)
+                .await
+                .context("REDIS_CACHE_URL: no se pudo conectar para los avisos")?
+        }
+        _ => {
+            tracing::warn!("sin Redis: avisos de mensajería solo dentro de esta instancia");
+            mh_messaging::hub::Hub::local()
+        }
+    };
     // Doble pila: la red privada de Railway resuelve `*.railway.internal` a
     // IPv6 (solo IPv6 en entornos anteriores a oct-2025). `::` acepta IPv4 e
     // IPv6 en Linux; si el contenedor no tiene IPv6, se cae a IPv4.
@@ -102,7 +114,8 @@ async fn main() -> anyhow::Result<()> {
             AppState::new(pool.clone(), connector_key)
                 .with_pac(pac)
                 .with_auth_key(auth_key)
-                .with_rag(rag),
+                .with_rag(rag)
+                .with_hub(hub),
         ),
     )
     .with_graceful_shutdown(shutdown())
@@ -182,6 +195,12 @@ async fn rag_from_env() -> anyhow::Result<identity_api::RagState> {
     if provider.is_simulated() {
         tracing::warn!("ANTHROPIC_API_KEY no definida: asistente en modo SIMULADO (extractivo)");
     }
+    let store = mh_rag::storage::ObjectStore::from_env().map_err(anyhow::Error::msg)?;
+    if store.backend() == "db" {
+        tracing::warn!(
+            "R2 no configurado: los originales se guardan en PostgreSQL (mh.document_blobs)"
+        );
+    }
     Ok(identity_api::RagState {
         assistant: Assistant {
             cache,
@@ -190,5 +209,6 @@ async fn rag_from_env() -> anyhow::Result<identity_api::RagState> {
         },
         broker,
         inline_worker,
+        store,
     })
 }

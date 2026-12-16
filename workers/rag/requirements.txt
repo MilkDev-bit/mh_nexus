@@ -5,3 +5,6 @@ redis==8.2.1
 psycopg[binary]==3.3.10
 pypdf==7.4.0
 httpx==0.29.0
+pypdfium2==5.15.2
+pytesseract==0.3.13
+boto3==1.45.2

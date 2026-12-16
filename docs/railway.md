@@ -125,6 +125,19 @@ cada despliegue; si falla, Railway no publica la versión nueva. Healthcheck: `/
 3. Comprueba: sube un `.txt` en `/asistente`; en segundos debe pasar a «Listo». Si queda «Pendiente»,
    revisa los logs de `rag-worker`.
 
+### Originales en Cloudflare R2 (opcional, recomendado en producción)
+
+1. En Cloudflare crea un bucket privado (sin acceso público), por ejemplo `mh-nexus-docs`.
+2. Crea dos tokens de API de R2 limitados a ese bucket:
+   - **Object Read & Write** → variables de `identity-api`;
+   - **Object Read only** → variables de `rag-worker`.
+3. En ambos servicios: `R2_ENDPOINT=https://<id-de-cuenta>.r2.cloudflarestorage.com`, `R2_BUCKET`,
+   `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (cada uno con su token).
+4. Sin estas variables los originales se guardan en Postgres. Pon las cuatro o ninguna: si faltan
+   algunas, la API no arranca. Los documentos ya subidos siguen leyéndose de donde se guardaron.
+
+La imagen del worker instala Tesseract para el OCR; no requiere configuración.
+
 ## 5. Primer administrador (una vez por razón social)
 
 1. Da de alta las razones sociales en `mh.companies` (hoy por SQL con el rol administrativo; la
@@ -138,6 +151,14 @@ cada despliegue; si falla, Railway no publica la versión nueva. Healthcheck: `/
    Imprime una contraseña temporal **una sola vez**. Entrégala en persona. Al entrar, la persona la
    cambia y activa su app autenticadora; desde `/usuarios` da de alta al resto.
 
+### Mensajería en tiempo real
+
+No requiere servicio nuevo. El navegador se conecta a `wss://<tu-dominio>/api/v1/ws` a través del
+servicio `web` (Caddy ya pasa WebSockets). Si `identity-api` tiene `REDIS_CACHE_URL`, los avisos se
+reparten entre réplicas por el canal `{MH_ENV}:chat-events`; sin Redis solo funciona bien con una
+réplica. Si el frontend se sirve desde otro dominio, agrega ese origen a `MH_ALLOWED_ORIGINS`
+(separados por coma).
+
 ## 6. (Recomendado) ACL de Redis
 
 La plantilla de Railway trae un solo usuario con contraseña. Para que la API solo pueda tocar sus
@@ -145,7 +166,7 @@ prefijos, entra a cada Redis (Railway → servicio → Data / `redis-cli`) y cre
 
 ```
 # redis-cache
-ACL SETUSER api on >CONTRASEÑA_LARGA ~prod:* resetchannels -@all +get +set +incr +expire +multi +exec +ping +hello
+ACL SETUSER api on >CONTRASEÑA_LARGA ~prod:* resetchannels &prod:* -@all +get +set +incr +expire +multi +exec +ping +hello +publish +subscribe +unsubscribe
 # redis-broker
 ACL SETUSER api on >OTRA_CONTRASEÑA ~prod.rag_index resetchannels -@all +lpush +ping +hello
 ACL SETUSER worker on >TERCERA_CONTRASEÑA ~* &* +@all -@dangerous

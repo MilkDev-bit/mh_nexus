@@ -30,6 +30,7 @@ pub async fn status(
         "embedding_model": a.embedder.model(),
         "simulation": { "answer": a.provider.is_simulated(), "embeddings": a.embedder.is_simulated() },
         "cache": a.cache.enabled(),
+        "storage": st.rag.store.backend(),
         "indexing": if st.rag.broker.is_some() { "celery" }
                     else if st.rag.inline_worker.is_some() { "en_linea" } else { "sin_worker" },
     })))
@@ -71,8 +72,9 @@ async fn enqueue(st: &AppState, company: mh_core::CompanyId, id: Uuid) -> bool {
     }
     if let Some(w) = st.rag.inline_worker.clone() {
         let emb = st.rag.assistant.embedder.clone();
+        let store = st.rag.store.clone();
         tokio::spawn(async move {
-            if let Err(e) = docs::index_as_worker(&w, company, id, &emb).await {
+            if let Err(e) = docs::index_as_worker(&w, company, id, &emb, &store).await {
                 tracing::error!(error = %e, "indexación en línea falló");
             }
         });
@@ -93,6 +95,7 @@ pub async fn upload(
         &mut ctx.tx,
         ctx.company,
         &ctx.membership,
+        &st.rag.store,
         NewDocument {
             title: b.title,
             file_name: b.file_name,

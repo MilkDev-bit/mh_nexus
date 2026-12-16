@@ -4,7 +4,7 @@ import { z } from 'zod';
 export const Decimal = z.string().regex(/^-?\d+(\.\d+)?$/, 'decimal inválido');
 export const Uuid = z.string().uuid();
 
-export const Role = z.enum(['operations', 'hr', 'sales', 'billing', 'purchasing', 'payments', 'admin']);
+export const Role = z.enum(['operations', 'hr', 'sales', 'billing', 'purchasing', 'payments', 'accounting', 'admin']);
 export type Role = z.infer<typeof Role>;
 export const Permission = z.enum([
   'CAN_VIEW_PROFITABILITY',
@@ -345,15 +345,15 @@ export type Expense = z.infer<typeof Expense>;
 // ---------------------------------------------------------------------
 // Facturación CFDI 4.0 y cobranza
 // ---------------------------------------------------------------------
-const Entry = z.object({ code: z.string(), label: z.string() });
+const CatalogEntry = z.object({ code: z.string(), label: z.string() });
 export const InvoicingCatalogs = z.object({
-  regimenes: z.array(Entry.extend({ moral: z.boolean(), fisica: z.boolean() })),
-  usos: z.array(Entry.extend({ regimenes: z.array(z.string()) })),
-  formas_pago: z.array(Entry),
-  metodos_pago: z.array(Entry),
-  motivos_cancelacion: z.array(Entry),
-  objeto_imp: z.array(Entry),
-  retenciones_iva: z.array(Entry),
+  regimenes: z.array(CatalogEntry.extend({ moral: z.boolean(), fisica: z.boolean() })),
+  usos: z.array(CatalogEntry.extend({ regimenes: z.array(z.string()) })),
+  formas_pago: z.array(CatalogEntry),
+  metodos_pago: z.array(CatalogEntry),
+  motivos_cancelacion: z.array(CatalogEntry),
+  objeto_imp: z.array(CatalogEntry),
+  retenciones_iva: z.array(CatalogEntry),
   pendiente: z.string(),
   pac_mode: z.enum(['simulado', 'pac']).nullable(),
 });
@@ -577,6 +577,8 @@ export const DocumentRow = z.object({
   allowed_roles: z.array(Role),
   status: DocStatus,
   status_detail: z.string().nullable(),
+  storage_backend: z.enum(['db', 'r2']),
+  ocr_used: z.boolean(),
   chunk_count: z.number().int(),
   embedding_model: z.string().nullable(),
   created_by: Uuid.nullable(),
@@ -624,3 +626,247 @@ export const ProjectMember = z.object({
   added_at: z.string(),
 });
 export type ProjectMember = z.infer<typeof ProjectMember>;
+
+// ---- Mensajería ----
+export const Person = z.object({ user_id: Uuid, display_name: z.string(), active: z.boolean() });
+export type Person = z.infer<typeof Person>;
+export const Conversation = z.object({
+  id: Uuid,
+  kind: z.enum(['project', 'group', 'direct']),
+  project_id: Uuid.nullable(),
+  title: z.string(),
+  member_count: z.number().int(),
+  unread: z.number().int(),
+  last_message_at: z.string().nullable(),
+  created_at: z.string(),
+});
+export type Conversation = z.infer<typeof Conversation>;
+export const ChatMessage = z.object({
+  id: Uuid,
+  conversation_id: Uuid,
+  author_id: Uuid,
+  author_name: z.string(),
+  body: z.string(),
+  created_at: z.string(),
+  retracted: z.boolean(),
+});
+export type ChatMessage = z.infer<typeof ChatMessage>;
+/** Aviso del WebSocket: nunca trae texto, solo qué conversación cambió. */
+export const RealtimeEvent = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('ready') }),
+  z.object({ type: z.literal('resync') }),
+  z.object({
+    type: z.enum(['message', 'retracted', 'membership']),
+    conversation_id: Uuid,
+    message_id: Uuid.nullable(),
+  }),
+]);
+
+// ---- Contabilidad y bancos ----
+const Money = z.string().regex(/^-?\d+(\.\d+)?$/);
+export const Account = z.object({
+  id: Uuid,
+  code: z.string(),
+  name: z.string(),
+  nature: z.enum(['D', 'A']),
+  sat_code: z.string().nullable(),
+  parent_id: Uuid.nullable(),
+  postable: z.boolean(),
+  active: z.boolean(),
+});
+export type Account = z.infer<typeof Account>;
+export const EntrySummary = z.object({
+  id: Uuid,
+  kind: z.enum(['ingreso', 'egreso', 'diario']),
+  folio: z.number().int().nullable(),
+  entry_date: z.string(),
+  concept: z.string(),
+  status: z.enum(['draft', 'posted']),
+  source: z.string(),
+  total: Money,
+  reversal_of: Uuid.nullable(),
+  reversed_by: Uuid.nullable(),
+  posted_at: z.string().nullable(),
+  row_version: z.number().int(),
+});
+export type EntrySummary = z.infer<typeof EntrySummary>;
+export const EntryLine = z.object({
+  line_no: z.number().int(),
+  account_id: Uuid,
+  account_code: z.string(),
+  account_name: z.string(),
+  debit: Money,
+  credit: Money,
+  description: z.string().nullable(),
+  project_id: Uuid.nullable(),
+});
+export const Entry = EntrySummary.extend({ lines: z.array(EntryLine) });
+export type Entry = z.infer<typeof Entry>;
+export const TrialBalance = z.object({
+  year: z.number().int(),
+  month: z.number().int(),
+  rows: z.array(
+    z.object({
+      account_id: Uuid,
+      code: z.string(),
+      name: z.string(),
+      nature: z.string(),
+      sat_code: z.string().nullable(),
+      opening: Money,
+      debits: Money,
+      credits: Money,
+      closing: Money,
+    }),
+  ),
+  total_debits: Money,
+  total_credits: Money,
+  balanced: z.boolean(),
+});
+export const Period = z.object({ year: z.number().int(), month: z.number().int(), status: z.enum(['open', 'closed']) });
+export const BankAccount = z.object({
+  id: Uuid,
+  name: z.string(),
+  bank_name: z.string(),
+  account_last4: z.string(),
+  ledger_account_id: Uuid,
+  ledger_code: z.string(),
+  active: z.boolean(),
+  ledger_balance: Money,
+  statement_balance: Money.nullable(),
+  pending_count: z.number().int(),
+  pending_total: Money,
+});
+export type BankAccount = z.infer<typeof BankAccount>;
+export const StatementLine = z.object({
+  id: Uuid,
+  line_date: z.string(),
+  description: z.string(),
+  reference: z.string().nullable(),
+  amount: Money,
+  balance: Money.nullable(),
+  status: z.enum(['pending', 'matched', 'ignored']),
+  matched_entry_id: Uuid.nullable(),
+  matched_line_no: z.number().int().nullable(),
+  matched_folio: z.string().nullable(),
+  ignore_reason: z.string().nullable(),
+});
+export type StatementLine = z.infer<typeof StatementLine>;
+export const Candidate = z.object({
+  entry_id: Uuid,
+  line_no: z.number().int(),
+  kind: z.string(),
+  folio: z.number().int(),
+  entry_date: z.string(),
+  concept: z.string(),
+  amount: Money,
+  days_apart: z.number().int(),
+});
+export const ImportResult = z.object({ import_id: Uuid, inserted: z.number().int(), duplicates: z.number().int() });
+
+// ---- Nómina (CFDI de nómina de CONTPAQi) ----
+export const PayrollRun = z.object({
+  id: Uuid,
+  payroll_type: z.enum(['O', 'E']),
+  period_start: z.string(),
+  period_end: z.string(),
+  payment_date: z.string(),
+  receipt_count: z.number().int(),
+  perceptions: Money,
+  other_payments: Money,
+  deductions: Money,
+  isr_withheld: Money,
+  imss_withheld: Money,
+  net: Money,
+  control_net: Money.nullable(),
+  control_difference: Money.nullable(),
+  entry_id: Uuid.nullable(),
+  entry_status: z.enum(['draft', 'posted']).nullable(),
+  created_at: z.string(),
+});
+export type PayrollRun = z.infer<typeof PayrollRun>;
+export const PayrollReceipt = z.object({
+  id: Uuid,
+  sat_uuid: Uuid,
+  employee_id: Uuid,
+  employee_name: z.string(),
+  employee_rfc: z.string(),
+  employee_number: z.string().nullable(),
+  department: z.string().nullable(),
+  days_paid: Money,
+  perceptions: Money,
+  other_payments: Money,
+  deductions: Money,
+  isr_withheld: Money,
+  imss_withheld: Money,
+  net: Money,
+  issues: z.array(z.string()),
+  status: z.enum(['active', 'cancelled']),
+  cancel_reason: z.string().nullable(),
+  allocated: Money,
+});
+export type PayrollReceipt = z.infer<typeof PayrollReceipt>;
+export const PayrollLine = z.object({
+  line_no: z.number().int(),
+  kind: z.enum(['P', 'D', 'O']),
+  sat_type: z.string(),
+  code: z.string(),
+  concept: z.string(),
+  taxed: Money,
+  exempt: Money,
+  amount: Money,
+});
+export const PayrollImport = z.object({
+  status: z.enum(['imported', 'duplicate']),
+  receipt_id: Uuid,
+  run_id: Uuid,
+  sat_uuid: Uuid,
+  employee_name: z.string(),
+  net: Money,
+  issues: z.array(z.string()),
+});
+export type PayrollImport = z.infer<typeof PayrollImport>;
+export const PayrollAllocation = z.object({ project_id: Uuid, project_name: z.string(), amount: Money });
+export type PayrollAllocation = z.infer<typeof PayrollAllocation>;
+export const RunAllocationSummary = z.object({
+  perceptions: Money,
+  allocated: Money,
+  unallocated: Money,
+  projects: z.array(PayrollAllocation),
+});
+export type RunAllocationSummary = z.infer<typeof RunAllocationSummary>;
+
+// ---- Migrador de Odoo ----
+const OdooCounts = z.object({
+  partners: z.number().int(),
+  projects: z.number().int(),
+  sale_orders: z.number().int(),
+  invoices: z.number().int(),
+  expenses: z.number().int(),
+});
+export const OdooBatch = z.object({
+  id: Uuid,
+  status: z.enum(['staged', 'committed', 'discarded']),
+  exported_at: z.string().nullable(),
+  counts: OdooCounts,
+  result: z.record(z.string(), z.record(z.string(), z.number().int())).nullable(),
+  created_at: z.string(),
+  committed_at: z.string().nullable(),
+});
+export type OdooBatch = z.infer<typeof OdooBatch>;
+export const OdooModel = z.enum(['partner', 'project', 'sale_order', 'invoice', 'expense']);
+export type OdooModel = z.infer<typeof OdooModel>;
+export const OdooRecord = z.object({
+  model: OdooModel,
+  odoo_id: z.number().int(),
+  label: z.string(),
+  problems: z.array(z.string()),
+  skipped: z.boolean(),
+  link_project_odoo_id: z.number().int().nullable(),
+  link_project_id: Uuid.nullable(),
+  link_project_name: z.string().nullable(),
+  link_method: z.string().nullable(),
+  link_confidence: z.string().nullable(),
+  outcome: z.string().nullable(),
+  target_id: Uuid.nullable(),
+});
+export type OdooRecord = z.infer<typeof OdooRecord>;

@@ -21,6 +21,7 @@ const ROLE_LABELS: Record<Role, string> = {
   billing: 'Facturación',
   purchasing: 'Compras',
   payments: 'Pagos',
+  accounting: 'Contabilidad',
   admin: 'Administrador',
 };
 
@@ -245,7 +246,8 @@ function Documents() {
                 <td>{d.allowed_roles.map((r) => <span key={r} className="tag">{ROLE_LABELS[r]}</span>)}</td>
                 <td>
                   <span className={`tag${d.status === 'indexed' ? ' ok' : d.status === 'failed' ? ' warn' : ''}`}>{STATUS_LABELS[d.status]}</span>
-                  {d.status_detail && <div className="small error">{d.status_detail}</div>}
+                  {d.ocr_used && <span className="tag" title="Texto obtenido por OCR: puede tener errores de lectura">OCR</span>}
+                  {d.status_detail && <div className={`small ${d.status === 'failed' ? 'error' : 'muted'}`}>{d.status_detail}</div>}
                   {d.embedding_model === 'sim-hash-v1' && <div className="muted small">embeddings simulados</div>}
                 </td>
                 <td className="num">{d.chunk_count}</td>

@@ -10,6 +10,7 @@ const ROLE_LABELS: Record<Role, string> = {
   billing: 'Facturación',
   purchasing: 'Compras',
   payments: 'Pagos',
+  accounting: 'Contabilidad',
   admin: 'Administrador',
 };
 

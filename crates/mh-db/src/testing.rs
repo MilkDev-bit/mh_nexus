@@ -39,6 +39,10 @@ pub struct Seed {
     pub fer: UserId,
     /// Facturación en MH (CFDI de ingresos y cobranza).
     pub gil: UserId,
+    /// Contabilidad en MH (pólizas y conciliación bancaria).
+    pub hugo: UserId,
+    /// RH (nómina) en MH.
+    pub iris: UserId,
     pub ana_token: String,
     pub beto_token: String,
     pub carla_token: String,
@@ -46,6 +50,8 @@ pub struct Seed {
     pub eli_token: String,
     pub fer_token: String,
     pub gil_token: String,
+    pub hugo_token: String,
+    pub iris_token: String,
     pub expired_token: String,
 }
 
@@ -170,6 +176,8 @@ async fn seed(admin: &PgPool) -> Result<Seed, DbError> {
     let (ana, beto, carla) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     let (dana, eli, fer) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     let gil = Uuid::new_v4();
+    let hugo = Uuid::new_v4();
+    let iris = Uuid::new_v4();
 
     let mut tx = admin.begin().await?;
     for (cid, kind, name, rfc, regime, color) in [
@@ -213,6 +221,8 @@ async fn seed(admin: &PgPool) -> Result<Seed, DbError> {
         (eli, "eli@ejemplo.test"),
         (fer, "fer@ejemplo.test"),
         (gil, "gil@ejemplo.test"),
+        (hugo, "hugo@ejemplo.test"),
+        (iris, "iris@ejemplo.test"),
     ] {
         sqlx::query("INSERT INTO mh.users (id, email, display_name) VALUES ($1, $2, $2)")
             .bind(uid)
@@ -230,6 +240,8 @@ async fn seed(admin: &PgPool) -> Result<Seed, DbError> {
         (mh, eli, "purchasing", vec![], false),
         (mh, fer, "admin", vec![], false),
         (mh, gil, "billing", vec![], false),
+        (mh, hugo, "accounting", vec![], false),
+        (mh, iris, "hr", vec![], false),
     ] {
         sqlx::query(
             "INSERT INTO mh.user_company_roles (company_id, user_id, role, permissions, revoked_at)
@@ -313,11 +325,15 @@ async fn seed(admin: &PgPool) -> Result<Seed, DbError> {
         (tok("ana"), tok("beto"), tok("carla"), tok("old"));
     let (dana_token, eli_token, fer_token) = (tok("dana"), tok("eli"), tok("fer"));
     let gil_token = tok("gil");
+    let hugo_token = tok("hugo");
+    let iris_token = tok("iris");
     for (t, uid, expired) in [
         (&dana_token, dana, false),
         (&eli_token, eli, false),
         (&fer_token, fer, false),
         (&gil_token, gil, false),
+        (&hugo_token, hugo, false),
+        (&iris_token, iris, false),
         (&ana_token, ana, false),
         (&beto_token, beto, false),
         (&carla_token, carla, false),
@@ -345,6 +361,8 @@ async fn seed(admin: &PgPool) -> Result<Seed, DbError> {
         eli: UserId(eli),
         fer: UserId(fer),
         gil: UserId(gil),
+        hugo: UserId(hugo),
+        iris: UserId(iris),
         ana_token,
         beto_token,
         carla_token,
@@ -352,6 +370,8 @@ async fn seed(admin: &PgPool) -> Result<Seed, DbError> {
         eli_token,
         fer_token,
         gil_token,
+        hugo_token,
+        iris_token,
         expired_token,
     })
 }

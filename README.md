@@ -247,6 +247,7 @@ en tema claro tres tonos quedan bajo 3:1, por eso cada gráfica trae su tabla co
 Límites: no hay vista consolidada de grupo (cada razón social por separado); las OC en otra
 moneda se excluyen del costo y se marcan con alerta (falta tipo de cambio por OC). Desde el
 incremento 7 la rentabilidad también muestra facturado, cobrado, por cobrar y flujo.
+Desde el incremento 16 los gastos incluyen la nómina que RH reparte a mano por obra (ver Nómina).
 
 ## Facturación CFDI 4.0 y cobranza (incremento 7)
 
@@ -407,13 +408,132 @@ segunda pregunta desde caché; otra persona con otros roles no recibe la respues
 | `POST /api/v1/documents/{id}/archive` · `/reindex` | quien lo subió o admin |
 | `GET/POST /api/v1/projects/{id}/members` · `DELETE …/{user}` | admin |
 
-Pendiente de este bloque: R2 para originales (hoy en `mh.document_blobs`, misma llave
-`{company_id}/{document_id}`), OCR de PDF escaneados, cálculos deterministas en Rust para preguntas
+Originales en R2 (incremento 11): con `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` y
+`R2_SECRET_ACCESS_KEY` la API guarda cada original en `{company_id}/{document_id}` y el worker lo lee
+con un token de solo lectura; ambos verifican el SHA-256 registrado. Sin esas variables se usa
+`mh.document_blobs` (desarrollo). Si faltan algunas, la API no arranca. Probado contra un S3 local
+(moto), no contra R2 real.
+
+OCR (incremento 11): si un PDF trae menos de 25 caracteres por página, el worker lo pasa por Tesseract
+(español + inglés, 300 DPI, máx. 100 páginas). El documento queda marcado "OCR" en la pantalla.
+
+Pendiente de este bloque: cálculos deterministas en Rust para preguntas
 numéricas (hoy el asistente se niega a inventar cifras), y probar con tus llaves de Anthropic y Voyage.
+
+## Mensajería interna (incremento 12)
+
+Conversaciones directas, de grupo y de obra, siempre dentro de la razón social activa
+(`011_messaging.sql`, crate `mh-messaging`, pantalla `/mensajes`).
+
+- Solo los integrantes leen y escriben (política RLS restrictiva). Una persona de otra empresa, o con la
+  membresía revocada, no se puede agregar. Al chat de obra entran integrantes de la obra y admins.
+- Los mensajes no se editan. El autor puede retirarlos: el texto se borra y queda constancia en la
+  bitácora (sin copiar el contenido). Reenviar con el mismo `client_id` no duplica.
+- Tiempo real: `GET /api/v1/ws`. El token va en el primer mensaje (`{type:"auth",…}`), nunca en la URL;
+  se exige mismo origen (o `MH_ALLOWED_ORIGINS`). El aviso dice solo qué conversación cambió; el
+  navegador vuelve a pedir el contenido por HTTP con RLS. Sesión y membresía se revalidan cada 30 s.
+- Con `REDIS_CACHE_URL` los avisos viajan entre réplicas por el canal `{MH_ENV}:chat-events`.
+
+| Ruta | Quién |
+|---|---|
+| `GET /api/v1/messaging/people` | cualquier integrante (solo nombre) |
+| `GET/POST /api/v1/conversations` (`kind`: direct, group, project) | integrantes |
+| `GET /api/v1/conversations/{id}` · `/members` · `/messages?before=` | integrantes |
+| `POST /api/v1/conversations/{id}/messages` · `/read` · `/members` | integrantes |
+| `DELETE /api/v1/conversations/{id}/members/{user}` | uno mismo, o admin |
+| `POST /api/v1/messages/{id}/retract` | autor |
+
+Pendiente: adjuntos (irían a R2 con la misma partición) y notificaciones fuera de la app.
+
+## Contabilidad y bancos (incremento 13)
+
+Rol nuevo **Contabilidad** (`accounting`). Todo lo contable lo ven solo Contabilidad y admin (política
+RLS restrictiva además del tenant). Migración `012_accounting.sql`, crate `mh-accounting`, pantalla
+`/contabilidad`.
+
+- **Catálogo** con código agrupador SAT (obligatorio en cuentas de detalle). El catálogo base es una
+  PROPUESTA: revísalo con el contador de cada razón social. Una cuenta con movimientos ya no cambia de
+  código, naturaleza ni agrupador.
+- **Pólizas** de ingreso, egreso y diario en partida doble. Nacen en borrador; al contabilizar la base
+  exige al menos dos renglones, cargos = abonos > 0 y periodo abierto, y asigna folio por tipo.
+  Contabilizada = inmutable: se corrige con una reversión (renglones invertidos) en un periodo abierto.
+- **Periodos**: Contabilidad cierra el mes (si no quedan borradores); solo admin lo reabre. Queda en bitácora.
+- **Balanza de comprobación** mensual con saldo inicial, cargos, abonos y saldo final.
+- **Bancos**: se guardan solo los últimos 4 dígitos de la cuenta. Estado de cuenta en CSV genérico
+  (`fecha,descripcion,referencia,cargo,abono,saldo`; fecha AAAA-MM-DD o DD/MM/AAAA). Reimportar no
+  duplica. Conciliación contra renglones contabilizados de la cuenta contable del banco, mismo importe
+  y signo (sugerencias a ±7 días); un renglón contable concilia un solo movimiento. Movimientos sin
+  póliza (comisiones) se contabilizan y concilian en un paso.
+
+Pendiente: XML de contabilidad electrónica (catálogo, balanza, pólizas), pólizas automáticas desde
+facturas, compras y cobros, y adaptadores para el formato de exportación de cada banco.
+
+## Nómina CONTPAQi (incremento 14)
+
+Migración `013_payroll.sql`, crate `mh-payroll`, pantalla `/nomina`. Usa el rol existente **RH** (`hr`).
+
+- **Importación**: se suben los XML de nómina timbrados (CFDI 4.0, `TipoDeComprobante="N"`,
+  complemento Nómina 1.2), tal como los descarga CONTPAQi Nóminas. Uno o varios a la vez.
+  Idempotente por UUID del SAT. El RFC emisor debe ser el de la razón social activa: un recibo de
+  otro patrón se rechaza. Se agrupan en nóminas por tipo (ordinaria/extraordinaria), periodo y fecha
+  de pago. No se valida sello ni estatus ante el SAT.
+- **Revisión**: si las sumas internas del XML no cuadran (conceptos contra totales, neto, ISR) el
+  recibo entra con observaciones visibles. RH captura el neto de la lista de raya de CONTPAQi y la
+  pantalla muestra si cuadra. Un recibo no se edita; si el CFDI se canceló, se marca cancelado con
+  motivo y sale de los totales.
+- **Acceso**: recibos y datos por persona solo RH y admin (RLS restrictiva). Contabilidad ve solo los
+  totales por nómina y genera la póliza.
+- **Póliza**: Contabilidad elige cuentas (sueldos, otros pagos, ISR, IMSS, otras deducciones y neto)
+  y se crea en borrador con origen `payroll`; cuadra por construcción. No se genera si el neto no
+  cuadra con CONTPAQi. Con póliza la nómina queda cerrada (no entran ni se cancelan recibos). El pago
+  al banco se concilia en Bancos contra esa póliza.
+- **Reparto por obra** (migración `015_payroll_allocation.sql`): RH reparte a mano las percepciones
+  de cada recibo entre obras, recibo por recibo o toda la nómina por porcentaje (si suman 100 %, el
+  centavo de redondeo va a la última obra). Nunca más que la percepción del recibo. Lo repartido entra
+  a la rentabilidad de cada obra como concepto **Nómina (CONTPAQi)**, con la fecha de pago. La
+  rentabilidad lee solo un total por obra y nómina que mantiene un trigger; el reparto por persona
+  sigue visible solo para RH (RLS). Un recibo cancelado sale del costo de las obras.
+
+Sin probar con archivos reales de CONTPAQi: las pruebas usan XML ficticios con la estructura del
+complemento 1.2. Pendiente: lectura directa de la base de CONTPAQi (requiere su SDK en Windows),
+provisión de cuotas patronales IMSS/INFONAVIT/ISN (no vienen en el CFDI, así que tampoco entran al costo
+de las obras) y repartir con las jornadas del checador.
+
+## Migrador de Odoo (incremento 15)
+
+Migración `014_odoo.sql`, crate `mh-odoo`, script `tools/odoo_export.py`, pantalla `/migracion-odoo`
+(solo admin de la razón social).
+
+1. **Exportar** (en tu equipo, con acceso a Odoo): `ODOO_URL=… ODOO_DB=… ODOO_USER=… ODOO_API_KEY=…
+   ODOO_COMPANY_ID=… python tools/odoo_export.py salida.json`. Usa XML-RPC de solo lectura; las
+   credenciales se leen de variables de entorno y nunca se escriben en el paquete. Lee
+   `res.partner`, `project.project` con sus partidas (`x_project_project_line_eb8db`), `sale.order`,
+   `account.move` y `hr.expense`. **Antes de usarlo, ajusta el diccionario `STUDIO`** con los nombres
+   técnicos reales de tus campos de Studio (`x_studio_proyecto`, `x_studio_nombre_del_proyectoobra`,
+   campos de la partida); el script avisa si un campo no existe. Los importes se convierten a
+   decimales exactos.
+2. **Preparar**: subes el paquete `mh-odoo-v1`. Se valida (RFC de la empresa activa, ids únicos,
+   límites 20 MB / 50 000 registros) y queda un lote en revisión; nada entra a Nexus todavía. El
+   mismo paquete no se puede preparar dos veces.
+3. **Revisar enlaces de obra**: el enlazador propone la obra de cada orden, factura y gasto, en este
+   orden: campo de proyecto de Studio (confianza alta), folio S00xxx de la orden (alta), nombre
+   exacto (media) y nombre parecido único (baja). Cada propuesta se puede corregir a mano, hacia una
+   obra del paquete o una que ya exista en Nexus. Los registros con problemas se ven filtrados;
+   los marcados "SE OMITE" no se importan.
+4. **Importar**: en una sola transacción. Contactos (RFC, régimen y CP solo si son válidos), órdenes
+   de venta conservando el folio S00xxx de Odoo (el contador de folios se recorre), obras con su
+   presupuesto, y facturas y gastos como **archivo histórico** de solo lectura. Las facturas conservan
+   su UUID del SAT y nunca se vuelven a timbrar. Reimportar es idempotente por referencia de Odoo.
+   El histórico lo consultan admin, Contabilidad y Facturación.
+
+El histórico de Odoo **no** cuenta en la Explosión ni en la rentabilidad (regla: solo compras y
+gastos capturados en Nexus). Probado solo con paquetes ficticios; no se ha corrido contra tu Odoo.
+Pendiente: subir los XML/PDF adjuntos de las facturas a R2 y el detalle de `account.payment`
+(hoy solo se trae el saldo y el estado de pago de cada factura).
 
 ## Siguientes incrementos propuestos
 
 1. Desplegar en Railway siguiendo docs/railway.md (requiere tu cuenta).
 2. Elegir PAC e integrar el timbrado real (necesita contrato y CSD cargado en la bóveda del PAC, fuera de este repositorio).
-3. Pendientes del prompt maestro: mensajería (WebSockets), contabilidad y bancos, nómina CONTPAQi,
-   migrador de Odoo, conciliación bancaria y CONTPAQi en workers, layout PDF Bubble, R2.
+3. Pendientes del prompt maestro:
+   conciliación bancaria y CONTPAQi en workers, layout PDF Bubble, adjuntos de Odoo a R2.

@@ -4,6 +4,7 @@
 
 use crate::chunk::chunk_text;
 use crate::embed::{self, Embedder};
+use crate::storage::ObjectStore;
 use crate::RagError;
 use chrono::{DateTime, Utc};
 use mh_core::{CompanyId, Role};
@@ -42,6 +43,8 @@ pub struct Document {
     pub created_at: DateTime<Utc>,
     pub indexed_at: Option<DateTime<Utc>>,
     pub row_version: i64,
+    pub storage_backend: String,
+    pub ocr_used: bool,
 }
 
 pub struct NewDocument {
@@ -60,6 +63,7 @@ fn role_name(r: Role) -> &'static str {
         Role::Billing => "billing",
         Role::Purchasing => "purchasing",
         Role::Payments => "payments",
+        Role::Accounting => "accounting",
         Role::Admin => "admin",
     }
 }
@@ -95,13 +99,15 @@ pub fn detect_mime(file_name: &str, bytes: &[u8]) -> Result<&'static str, RagErr
 
 const SELECT: &str = "SELECT d.id, d.title, d.file_name, d.mime, d.size_bytes, d.project_id, \
     p.name AS project_name, d.allowed_roles, d.status, d.status_detail, d.chunk_count, \
-    d.embedding_model, d.created_by, d.created_at, d.indexed_at, d.row_version \
+    d.embedding_model, d.created_by, d.created_at, d.indexed_at, d.row_version, \
+    d.storage_backend, d.ocr_used \
     FROM mh.documents d LEFT JOIN mh.projects p ON p.company_id = d.company_id AND p.id = d.project_id";
 
 pub async fn upload(
     tx: &mut Tx,
     company: CompanyId,
     m: &Membership,
+    store: &ObjectStore,
     n: NewDocument,
 ) -> Result<Document, RagError> {
     let title = n.title.trim().to_owned();
@@ -164,8 +170,8 @@ pub async fn upload(
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO mh.documents (company_id, id, title, file_name, mime, size_bytes, sha256, \
-           project_id, allowed_roles, storage_key) \
-         VALUES (mh.current_company_id(), $1, $2, $3, $4, $5, $6, $7, $8, $9)",
+           project_id, allowed_roles, storage_key, storage_backend) \
+         VALUES (mh.current_company_id(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(id)
     .bind(&title)
@@ -176,6 +182,7 @@ pub async fn upload(
     .bind(n.project_id)
     .bind(&roles)
     .bind(format!("{company}/{id}"))
+    .bind(store.backend())
     .execute(&mut **tx)
     .await
     .map_err(|e| match RagError::from(e) {
@@ -184,14 +191,22 @@ pub async fn upload(
         }
         o => o,
     })?;
-    sqlx::query(
-        "INSERT INTO mh.document_blobs (company_id, document_id, content) \
-         VALUES (mh.current_company_id(), $1, $2)",
-    )
-    .bind(id)
-    .bind(&n.bytes)
-    .execute(&mut **tx)
-    .await?;
+    match store {
+        ObjectStore::Database => {
+            sqlx::query(
+                "INSERT INTO mh.document_blobs (company_id, document_id, content) \
+                 VALUES (mh.current_company_id(), $1, $2)",
+            )
+            .bind(id)
+            .bind(&n.bytes)
+            .execute(&mut **tx)
+            .await?;
+        }
+        // Se sube ANTES de confirmar la fila: si R2 falla, no queda un
+        // documento sin original. Si después falla el commit, queda un objeto
+        // huérfano en R2 (inofensivo: nadie lo referencia).
+        ObjectStore::R2(r2) => r2.put(&format!("{company}/{id}"), n.bytes, mime).await?,
+    }
     get(tx, id).await
 }
 
@@ -362,14 +377,16 @@ pub async fn index_as_worker(
     company: CompanyId,
     document: Uuid,
     embedder: &Embedder,
+    store: &ObjectStore,
 ) -> Result<usize, RagError> {
     let mut tx = mh_db::begin_system_tx(worker, company).await?;
-    let row: Option<(String, String)> =
-        sqlx::query_as("SELECT mime, status FROM mh.documents WHERE id = $1 FOR UPDATE")
-            .bind(document)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let (mime, status) = row.ok_or(RagError::NotFound)?;
+    let row: Option<(String, String, String, Vec<u8>)> = sqlx::query_as(
+        "SELECT mime, status, storage_backend, sha256 FROM mh.documents WHERE id = $1 FOR UPDATE",
+    )
+    .bind(document)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (mime, status, backend, sha) = row.ok_or(RagError::NotFound)?;
     if status == "archived" {
         return Err(RagError::Conflict("archivado".into()));
     }
@@ -378,11 +395,22 @@ pub async fn index_as_worker(
             "PDF: lo extrae el worker de Python".into(),
         ));
     }
-    let (content,): (Vec<u8>,) =
-        sqlx::query_as("SELECT content FROM mh.document_blobs WHERE document_id = $1")
-            .bind(document)
-            .fetch_one(&mut *tx)
-            .await?;
+    let content: Vec<u8> = match (backend.as_str(), store) {
+        ("r2", ObjectStore::R2(r2)) => r2.get(&format!("{company}/{document}")).await?,
+        ("r2", ObjectStore::Database) => return Err(RagError::Unavailable),
+        _ => {
+            sqlx::query_scalar("SELECT content FROM mh.document_blobs WHERE document_id = $1")
+                .bind(document)
+                .fetch_one(&mut *tx)
+                .await?
+        }
+    };
+    // Integridad: el original debe ser exactamente el que se registró.
+    if Sha256::digest(&content).as_slice() != sha.as_slice() {
+        return Err(RagError::Conflict(
+            "el original no coincide con su SHA-256".into(),
+        ));
+    }
     sqlx::query("UPDATE mh.documents SET status = 'indexing' WHERE id = $1")
         .bind(document)
         .execute(&mut *tx)

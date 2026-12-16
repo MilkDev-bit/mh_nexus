@@ -10,6 +10,7 @@ import { PurchaseDetail, PurchasesList } from './pages/Purchases';
 import { NewQuotation, OrderDetail, SalesList } from './pages/Sales';
 import { useCompany } from './stores/company';
 import { useSession } from './stores/session';
+import { useRealtime } from './lib/realtime';
 
 // Rentabilidad carga ECharts: se baja solo cuando alguien entra ahí.
 const profitability = () => import('./pages/Profitability');
@@ -21,6 +22,10 @@ const InvoicesList = lazy(() => invoicing().then((m) => ({ default: m.InvoicesLi
 const InvoiceDetail = lazy(() => invoicing().then((m) => ({ default: m.InvoiceDetail })));
 const NewInvoicePage = lazy(() => invoicing().then((m) => ({ default: m.NewInvoicePage })));
 const Assistant = lazy(() => import('./pages/Assistant').then((m) => ({ default: m.Assistant })));
+const Messages = lazy(() => import('./pages/Messages').then((m) => ({ default: m.Messages })));
+const Accounting = lazy(() => import('./pages/Accounting').then((m) => ({ default: m.Accounting })));
+const Payroll = lazy(() => import('./pages/Payroll').then((m) => ({ default: m.Payroll })));
+const OdooMigration = lazy(() => import('./pages/OdooMigration').then((m) => ({ default: m.OdooMigration })));
 const Collections = lazy(() => import('./pages/Collections').then((m) => ({ default: m.Collections })));
 
 /** Guard: sesión + razón social activa. Sin empresa no hay vistas operativas. */
@@ -29,14 +34,21 @@ function RequireCompany() {
   if (!companyId) {
     return <main className="center"><p className="card">Elige una razón social en la barra superior para continuar.</p></main>;
   }
-  // key: remonta todo el árbol operativo al cambiar de empresa.
+  // key: remonta todo el árbol operativo al cambiar de empresa (y reabre el
+  // WebSocket de avisos autenticado para la nueva razón social).
   return (
     <main className="content" key={companyId}>
+      <Realtime companyId={companyId} />
       <Suspense fallback={<p>Cargando…</p>}>
         <Outlet />
       </Suspense>
     </main>
   );
+}
+
+function Realtime({ companyId }: { companyId: string }) {
+  useRealtime(companyId);
+  return null;
 }
 
 export function App() {
@@ -64,6 +76,10 @@ export function App() {
           <Route path="/ventas/:id/facturar" element={<NewInvoicePage />} />
           <Route path="/cobranza" element={<Collections />} />
           <Route path="/asistente" element={<Assistant />} />
+          <Route path="/mensajes" element={<Messages />} />
+          <Route path="/contabilidad" element={<Accounting />} />
+          <Route path="/nomina" element={<Payroll />} />
+          <Route path="/migracion-odoo" element={<OdooMigration />} />
         </Route>
         <Route path="*" element={<Navigate to="/obras" replace />} />
       </Routes>

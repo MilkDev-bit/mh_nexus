@@ -21,6 +21,7 @@ pub mod embed;
 pub mod error;
 pub mod llm;
 pub mod queue;
+pub mod storage;
 
 pub use error::RagError;
 

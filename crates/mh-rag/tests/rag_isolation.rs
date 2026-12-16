@@ -10,6 +10,7 @@ use mh_rag::cache::Cache;
 use mh_rag::documents::{self as docs, NewDocument};
 use mh_rag::embed::Embedder;
 use mh_rag::llm::ChatProvider;
+use mh_rag::storage::ObjectStore;
 use mh_rag::{EnvName, RagError};
 use uuid::Uuid;
 
@@ -36,6 +37,7 @@ async fn upload(
         &mut tx,
         c,
         &m,
+        &ObjectStore::Database,
         NewDocument {
             title: title.into(),
             file_name: format!("{title}.md"),
@@ -47,9 +49,15 @@ async fn upload(
     .await
     .expect("upload");
     tx.commit().await.expect("commit");
-    docs::index_as_worker(&db.worker, c, d.id, &Embedder::Simulated)
-        .await
-        .expect("index");
+    docs::index_as_worker(
+        &db.worker,
+        c,
+        d.id,
+        &Embedder::Simulated,
+        &ObjectStore::Database,
+    )
+    .await
+    .expect("index");
     d.id
 }
 
@@ -192,7 +200,14 @@ async fn worker_is_limited_to_the_company_it_sets_and_to_rag_tables() -> anyhow:
     )
     .await;
     // Con la empresa MH fijada, el documento de MJGV no existe para el worker.
-    let r = docs::index_as_worker(&db.worker, s.mh, c, &Embedder::Simulated).await;
+    let r = docs::index_as_worker(
+        &db.worker,
+        s.mh,
+        c,
+        &Embedder::Simulated,
+        &ObjectStore::Database,
+    )
+    .await;
     assert!(matches!(r, Err(RagError::NotFound)));
     // Sin empresa fijada no ve nada.
     let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM mh.documents")
@@ -370,6 +385,7 @@ async fn archive_removes_fragments_and_duplicates_are_rejected() -> anyhow::Resu
         &mut tx,
         s.mh,
         &m,
+        &ObjectStore::Database,
         NewDocument {
             title: "Otra".into(),
             file_name: "b.md".into(),
@@ -387,6 +403,7 @@ async fn archive_removes_fragments_and_duplicates_are_rejected() -> anyhow::Resu
         &mut tx,
         s.mh,
         &m,
+        &ObjectStore::Database,
         NewDocument {
             title: "X".into(),
             file_name: "x.txt".into(),
@@ -402,6 +419,7 @@ async fn archive_removes_fragments_and_duplicates_are_rejected() -> anyhow::Resu
         &mut tx,
         s.mh,
         &m,
+        &ObjectStore::Database,
         NewDocument {
             title: "X".into(),
             file_name: "x.pdf".into(),
@@ -430,5 +448,78 @@ async fn archive_removes_fragments_and_duplicates_are_rejected() -> anyhow::Resu
         .await?;
     assert_eq!(n, 0);
     db.drop().await;
+    Ok(())
+}
+
+/// R2 (API S3) contra un servidor S3 local. Se omite si no hay
+/// `MH_TEST_S3_ENDPOINT` (p. ej. `moto_server` en http://127.0.0.1:5055).
+#[tokio::test]
+async fn originals_in_object_storage_are_verified_by_hash() -> anyhow::Result<()> {
+    let Ok(endpoint) = std::env::var("MH_TEST_S3_ENDPOINT") else {
+        eprintln!("omitida: sin MH_TEST_S3_ENDPOINT");
+        return Ok(());
+    };
+    let bucket = format!("mh-test-{}", &Uuid::new_v4().simple().to_string()[..8]);
+    // Crear el bucket (el servidor local acepta la petición sin firma).
+    reqwest_put(&format!("{endpoint}/{bucket}"), vec![]).await?;
+    let r2 = mh_rag::storage::R2::new(&endpoint, &bucket, "prueba", "secreto-prueba")
+        .map_err(anyhow::Error::msg)?;
+    let store = ObjectStore::R2(r2.clone());
+
+    let db = TestDb::new().await?;
+    let s = db.seed.clone();
+    let (mut tx, m) = ctx(&db, s.mh, s.beto).await;
+    let d = docs::upload(
+        &mut tx,
+        s.mh,
+        &m,
+        &store,
+        NewDocument {
+            title: "En R2".into(),
+            file_name: "r2.txt".into(),
+            bytes: "Original guardado en almacenamiento de objetos."
+                .as_bytes()
+                .to_vec(),
+            project_id: None,
+            allowed_roles: vec!["operations".into()],
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    assert_eq!(d.storage_backend, "r2");
+    // No hay copia en la base.
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM mh.document_blobs")
+        .fetch_one(&db.admin)
+        .await?;
+    assert_eq!(n, 0);
+    // La llave lleva la empresa.
+    let got = r2.get(&format!("{}/{}", s.mh, d.id)).await?;
+    assert_eq!(got, b"Original guardado en almacenamiento de objetos.");
+    assert_eq!(
+        docs::index_as_worker(&db.worker, s.mh, d.id, &Embedder::Simulated, &store).await?,
+        1
+    );
+
+    // Si alguien altera el original en R2, la indexación lo detecta.
+    r2.put(
+        &format!("{}/{}", s.mh, d.id),
+        b"alterado".to_vec(),
+        "text/plain",
+    )
+    .await?;
+    let r = docs::index_as_worker(&db.worker, s.mh, d.id, &Embedder::Simulated, &store).await;
+    assert!(matches!(r, Err(RagError::Conflict(_))), "{r:?}");
+    db.drop().await;
+    Ok(())
+}
+
+async fn reqwest_put(url: &str, body: Vec<u8>) -> anyhow::Result<()> {
+    let st = reqwest::Client::new()
+        .put(url)
+        .body(body)
+        .send()
+        .await?
+        .status();
+    anyhow::ensure!(st.is_success(), "PUT {url}: {st}");
     Ok(())
 }

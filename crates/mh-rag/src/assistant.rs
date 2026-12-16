@@ -116,6 +116,7 @@ fn role_code(r: &Role) -> u8 {
         Role::Billing => 8,
         Role::Purchasing => 16,
         Role::Payments => 32,
+        Role::Accounting => 128,
         Role::Admin => 64,
     }
 }

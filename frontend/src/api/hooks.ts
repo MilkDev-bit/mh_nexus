@@ -2,6 +2,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api, qk } from './client';
 import {
+  ChatMessage,
+  Conversation,
+  Person,
   ActiveContext,
   AskResponse,
   AssistantStatus,
@@ -85,6 +88,8 @@ export function useCan() {
     bill: any('billing'),
     collect: any('billing', 'payments'),
     readInvoices: any('billing', 'payments', 'sales'),
+    accounting: any('accounting'),
+    payroll: any('hr'),
     userId: ctx?.user_id ?? null,
   };
 }
@@ -615,4 +620,83 @@ export function useProjectMemberMutations(projectId: string) {
     onSettled: refresh,
   });
   return { add, remove };
+}
+
+// ---- Mensajería ----
+
+export function usePeople() {
+  const c = useCompanyId();
+  return useQuery({ queryKey: qk.people(c), queryFn: () => api('/api/v1/messaging/people', z.array(Person)) });
+}
+
+export function useConversations() {
+  const c = useCompanyId();
+  return useQuery({ queryKey: qk.conversations(c), queryFn: () => api('/api/v1/conversations', z.array(Conversation)) });
+}
+
+export function useConversationMessages(id: string | null) {
+  const c = useCompanyId();
+  return useQuery({
+    queryKey: qk.conversationMessages(c, id ?? ''),
+    enabled: !!id,
+    queryFn: () => api(`/api/v1/conversations/${id}/messages`, z.array(ChatMessage)),
+  });
+}
+
+export function useConversationMembers(id: string | null) {
+  const c = useCompanyId();
+  return useQuery({
+    queryKey: qk.conversationMembers(c, id ?? ''),
+    enabled: !!id,
+    queryFn: () => api(`/api/v1/conversations/${id}/members`, z.array(Person)),
+  });
+}
+
+export type OpenConversation =
+  | { kind: 'group'; title: string; members: string[] }
+  | { kind: 'direct'; user_id: string }
+  | { kind: 'project'; project_id: string };
+
+export function useMessagingMutations() {
+  const c = useCompanyId();
+  const qc = useQueryClient();
+  const refreshList = () => qc.invalidateQueries({ queryKey: qk.conversations(c) });
+  const open = useMutation({
+    mutationFn: (b: OpenConversation) => api('/api/v1/conversations', Conversation, { method: 'POST', body: b }),
+    onSettled: refreshList,
+  });
+  const send = useMutation({
+    mutationFn: (b: { conversation: string; body: string; client_id: string }) =>
+      api(`/api/v1/conversations/${b.conversation}/messages`, ChatMessage, {
+        method: 'POST',
+        body: { body: b.body, client_id: b.client_id },
+      }),
+    onSettled: (_d, _e, v) => {
+      void qc.invalidateQueries({ queryKey: qk.conversationMessages(c, v.conversation) });
+      void refreshList();
+    },
+  });
+  const retract = useMutation({
+    mutationFn: (m: { id: string; conversation: string }) =>
+      api(`/api/v1/messages/${m.id}/retract`, ChatMessage, { method: 'POST' }),
+    onSettled: (_d, _e, v) => qc.invalidateQueries({ queryKey: qk.conversationMessages(c, v.conversation) }),
+  });
+  const read = useMutation({
+    mutationFn: (id: string) => api(`/api/v1/conversations/${id}/read`, z.null(), { method: 'POST' }),
+    onSettled: refreshList,
+  });
+  const addMembers = useMutation({
+    mutationFn: (b: { conversation: string; user_ids: string[] }) =>
+      api(`/api/v1/conversations/${b.conversation}/members`, z.array(Person), {
+        method: 'POST',
+        body: { user_ids: b.user_ids },
+      }),
+    onSettled: (_d, _e, v) => qc.invalidateQueries({ queryKey: qk.conversationMembers(c, v.conversation) }),
+  });
+  const leave = useMutation({
+    mutationFn: (b: { conversation: string; user: string }) =>
+      api(`/api/v1/conversations/${b.conversation}/members/${b.user}`, z.null(), { method: 'DELETE' }),
+    onSettled: refreshList,
+  });
+  return { open, send, retract, read, addMembers, leave };
 }

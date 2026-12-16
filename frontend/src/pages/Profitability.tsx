@@ -19,7 +19,7 @@ const ALERTS: Record<string, string> = {
   facturado_sobre_contrato: 'Facturado sobre contrato',
 };
 
-const BUCKET_LABELS: Record<string, string> = { compras: 'Compras recibidas', almacen: 'Salidas de almacén', ...CATEGORY_LABELS };
+const BUCKET_LABELS: Record<string, string> = { compras: 'Compras recibidas', almacen: 'Salidas de almacén', nomina: 'Nómina (CONTPAQi)', ...CATEGORY_LABELS };
 
 // Solo para la geometría de la gráfica; las cifras que se leen salen de las cadenas exactas.
 const n = (s: string) => Number(s);
@@ -79,7 +79,7 @@ function costByProjectOption(rows: ProjectProfitability[], ink: ChartInk): EChar
           line('Contrato', r.contrato_mxn),
           line('Compras recibidas', r.compras),
           line('Salidas de almacén', r.almacen),
-          line('Gastos de obra', r.gastos),
+          line('Gastos y nómina', r.gastos),
           line('Costo real', r.costo_real),
           line('Comprometido', r.comprometido),
           `Margen: <b>${formatAmount(r.margen)}</b> (${pctText(r.margen_pct)})`,
@@ -91,7 +91,7 @@ function costByProjectOption(rows: ProjectProfitability[], ink: ChartInk): EChar
     series: [
       seg('compras', 'Compras recibidas', 0),
       seg('almacen', 'Salidas de almacén', 1),
-      seg('gastos', 'Gastos de obra', 2),
+      seg('gastos', 'Gastos y nómina', 2),
       seg('comprometido', 'Comprometido (por recibir)', 3, true),
       {
         name: 'Contrato',
@@ -313,7 +313,7 @@ export function ProfitabilityProject() {
             <thead>
               <tr>
                 <th scope="col">Mes</th><th scope="col" className="num">Compras</th><th scope="col" className="num">Almacén</th>
-                <th scope="col" className="num">Gastos</th><th scope="col" className="num">Acumulado</th>
+                <th scope="col" className="num">Gastos y nómina</th><th scope="col" className="num">Acumulado</th>
               </tr>
             </thead>
             <tbody>
